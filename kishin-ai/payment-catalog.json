@@ -1,0 +1,55 @@
+{
+  "currency": "USD",
+  "checkout_enabled": false,
+  "packs": [
+    {
+      "id": "curiosity",
+      "credits": 25,
+      "amount_cents": 499
+    },
+    {
+      "id": "obsession",
+      "credits": 75,
+      "amount_cents": 999
+    },
+    {
+      "id": "devotion",
+      "credits": 200,
+      "amount_cents": 1999
+    },
+    {
+      "id": "inner-circle",
+      "credits": 500,
+      "amount_cents": 3999
+    }
+  ],
+  "methods": [
+    {
+      "id": "cash_app",
+      "label": "Cash App",
+      "enabled": false
+    },
+    {
+      "id": "paypal",
+      "label": "PayPal",
+      "enabled": false
+    },
+    {
+      "id": "venmo",
+      "label": "Venmo",
+      "enabled": false
+    },
+    {
+      "id": "apple_pay",
+      "label": "Apple Pay",
+      "enabled": false
+    }
+  ],
+  "requirements": [
+    "Verify merchant eligibility for actual service",
+    "Verify payment server-side before crediting",
+    "No personal-transfer workarounds",
+    "No paid plans",
+    "Confirm credit capacity before sales"
+  ]
+}
