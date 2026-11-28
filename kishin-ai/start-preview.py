@@ -161,6 +161,7 @@ class Preview(BaseHTTPRequestHandler):
             page=re.sub(r"<!-- OWNER_NAV_START -->.*?<!-- OWNER_NAV_END -->","",page,flags=re.S)
             page=re.sub(r"<!-- OWNER_PANEL_START -->.*?<!-- OWNER_PANEL_END -->","",page,flags=re.S)
             page=re.sub(r"<!-- OWNER_WALLETS_START -->.*?<!-- OWNER_WALLETS_END -->","",page,flags=re.S)
+            page=re.sub(r"<!-- OWNER_REGISTRATION_START -->.*?<!-- OWNER_REGISTRATION_END -->","",page,flags=re.S)
         return self.reply(200,page.encode())
     def js(self,status,data):self.reply(status,json.dumps(data).encode(),"application/json")
     def preview_api(self):
