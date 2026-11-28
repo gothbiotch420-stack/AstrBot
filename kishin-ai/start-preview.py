@@ -71,7 +71,7 @@ calls = []
 class Preview(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
-    def reply(self,status,body,kind="text/html; charset=utf-8",challenge=False,cookie=None):
+    def reply(self,status,body,kind="text/html; charset=utf-8",challenge=False,cookie=None,download=False):
         self.send_response(status)
         self.send_header("Content-Type",kind)
         self.send_header("Content-Length",str(len(body)))
@@ -81,6 +81,7 @@ class Preview(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy","no-referrer")
         if challenge:self.send_header("WWW-Authenticate",'Basic realm="KISHIN AI private test"')
         if cookie:self.send_header("Set-Cookie",cookie)
+        if download:self.send_header("Content-Disposition",'attachment; filename="apple-developer-merchantid-domain-association"')
         self.end_headers()
         if self.command!="HEAD":self.wfile.write(body)
     def session_id(self):
@@ -110,6 +111,8 @@ class Preview(BaseHTTPRequestHandler):
     def do_HEAD(self):self.do_GET()
     def do_GET(self):
         if urlsplit(self.path).path=="/health":return self.reply(200,b"OK","text/plain")
+        if urlsplit(self.path).path=="/.well-known/apple-developer-merchantid-domain-association":
+            return self.reply(200,(ROOT / "apple-developer-merchantid-domain-association").read_bytes(),"application/octet-stream",download=True)
         page_path=urlsplit(self.path).path
         if page_path not in ("/","/owner"):return self.reply(404,b"Not found","text/plain")
         if not READY:return self.reply(200,LOCKED)
