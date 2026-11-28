@@ -1,5 +1,6 @@
 import os, re, json, time, hmac, base64, urllib.request, urllib.error
 from pathlib import Path
+from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = Path(__file__).resolve().parent
@@ -42,14 +43,14 @@ class Preview(BaseHTTPRequestHandler):
         except Exception:return False
     def do_HEAD(self):self.do_GET()
     def do_GET(self):
-        if self.path=="/health":return self.reply(200,b"OK","text/plain")
-        if self.path!="/":return self.reply(404,b"Not found","text/plain")
+        if urlsplit(self.path).path=="/health":return self.reply(200,b"OK","text/plain")
+        if urlsplit(self.path).path!="/":return self.reply(404,b"Not found","text/plain")
         if not READY:return self.reply(200,LOCKED)
         if not self.authorized():return self.reply(401,b"Owner login required.","text/plain",True)
         return self.reply(200,PAGE.encode())
     def js(self,status,data):self.reply(status,json.dumps(data).encode(),"application/json")
     def do_POST(self):
-        if self.path!="/chat":return self.js(404,{"error":"Not found"})
+        if urlsplit(self.path).path!="/chat":return self.js(404,{"error":"Not found"})
         if not READY or not self.authorized():return self.js(403,{"error":"Private testing is locked"})
         if self.headers.get("Origin")!="https://kishin-ai.onrender.com" or self.headers.get("Content-Type")!="application/json":return self.js(403,{"error":"Invalid origin or content type"})
         try:
