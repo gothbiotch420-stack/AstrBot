@@ -152,9 +152,10 @@ class Preview(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=="/.well-known/apple-developer-merchantid-domain-association":
             return self.reply(200,(ROOT / "apple-developer-merchantid-domain-association").read_bytes(),"application/octet-stream",download=True)
         page_path=urlsplit(self.path).path
-        if page_path not in ("/","/owner"):return self.reply(404,b"Not found","text/plain")
+        if page_path not in ("/","/owner","/auth/callback"):return self.reply(404,b"Not found","text/plain")
         if not READY:return self.reply(200,LOCKED)
         if page_path=="/owner" and not self.authorized():return self.reply(200,OWNER_LOGIN.encode())
+        if page_path=="/auth/callback":return self.reply(200,(ROOT / "auth-callback.html").read_bytes())
         page=PAGE
         if page_path!="/owner":
             page=re.sub(r"<!-- OWNER_NAV_START -->.*?<!-- OWNER_NAV_END -->","",page,flags=re.S)
@@ -248,6 +249,25 @@ class Preview(BaseHTTPRequestHandler):
                 return self.js(200,finish_sandbox("paypal",order,order["capture"]))
             if a in ("pause","resume"):
                 return self.js(200,{"paused":moderate("global","all",a=="pause")})
+            if a in ("register","recover"):
+                # Private preview: owner must initiate registration and email tests.
+                if not self.authorized():return self.js(403,{"error":"Registration testing is currently owner-only"})
+                email=d.get("email","")
+                if not isinstance(email,str) or not 3<=len(email)<=254 or "@" not in email:return self.js(400,{"error":"Enter a valid email address"})
+                redirect="?redirect_to=https%3A%2F%2Fkishin-ai.onrender.com%2Fauth%2Fcallback"
+                if a=="register":
+                    pw=d.get("password","");name=d.get("name","")
+                    if not isinstance(pw,str) or not 12<=len(pw)<=72 or not isinstance(name,str) or not 1<=len(name.strip())<=60 or d.get("adult") is not True:return self.js(400,{"error":"Name, password of 12–72 characters and adult confirmation required"})
+                    sb("/auth/v1/signup"+redirect,body={"email":email,"password":pw,"data":{"display_name":name.strip(),"adult_attested":True}},method="POST")
+                else:
+                    sb("/auth/v1/recover"+redirect,body={"email":email},method="POST")
+                return self.js(200,{"ok":True})
+            if a=="reset_password":
+                t=d.get("token","");pw=d.get("password","")
+                if not isinstance(t,str) or not 1<=len(t)<=8192 or not isinstance(pw,str) or not 12<=len(pw)<=72:return self.js(400,{"error":"Invalid recovery request"})
+                sb("/auth/v1/user",t,{"password":pw},"PUT")
+                sb("/auth/v1/logout",t,method="POST")
+                return self.js(200,{"ok":True})
             if a=="login":
                 email=d.get("email","");pw=d.get("password","")
                 if not isinstance(email,str) or not isinstance(pw,str) or not 1<=len(email)<=254 or not 1<=len(pw)<=512:return self.js(400,{"error":"Invalid credentials"})
