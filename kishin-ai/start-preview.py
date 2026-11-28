@@ -1,5 +1,6 @@
 import os, re, json, time, hmac, base64, urllib.request, urllib.error
 import paypal_preview
+import secrets
 SANDBOX_ORDERS = {}
 SANDBOX_CHECKOUT = True
 from pathlib import Path
@@ -30,6 +31,11 @@ PAGE = (ROOT / "customer-preview.html").read_text(encoding="utf-8")
 SUPABASE_URL = os.environ.get("SUPABASE_URL","").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY","")
 PAUSED = False
+OWNER_SESSIONS = {}
+OWNER_ATTEMPTS = []
+CHAT_PAUSES = set()
+OWNER_LOGIN = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>KISHIN AI | Owner</title><style>body{background:#100d11;color:#d0d0d6;font:16px system-ui;max-width:420px;margin:12vh auto;padding:20px}h1{color:#e07182}input,button{display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0;background:#28191f;color:white;border:1px solid #792333;border-radius:8px}button{background:#a51e35}</style><h1>KISHIN AI</h1><h2>Owner sign in</h2><form id=\"f\"><label>Username<input id=\"u\" autocomplete=\"username\" value=\"owner\" required></label><label>Password<input id=\"p\" type=\"password\" autocomplete=\"current-password\" required></label><button>Sign in</button></form><p id=\"s\" role=\"status\"></p><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();try{let r=await fetch('/owner-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('u').value,password:document.getElementById('p').value})});if(!r.ok)throw Error('Sign in failed');location.replace('/owner')}catch(e){document.getElementById('s').textContent=e.message}};</script>"
+
 
 def sb(path, token="", body=None, method="GET", prefer=""):
     if SUPABASE_URL != "https://sfrdumrhbpnhmhkjzeia.supabase.co" or not SUPABASE_KEY:
@@ -64,7 +70,7 @@ calls = []
 class Preview(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
-    def reply(self,status,body,kind="text/html; charset=utf-8",challenge=False):
+    def reply(self,status,body,kind="text/html; charset=utf-8",challenge=False,cookie=None):
         self.send_response(status)
         self.send_header("Content-Type",kind)
         self.send_header("Content-Length",str(len(body)))
@@ -73,21 +79,40 @@ class Preview(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Referrer-Policy","no-referrer")
         if challenge:self.send_header("WWW-Authenticate",'Basic realm="KISHIN AI private test"')
+        if cookie:self.send_header("Set-Cookie",cookie)
         self.end_headers()
         if self.command!="HEAD":self.wfile.write(body)
+    def session_id(self):
+        for item in self.headers.get("Cookie","").split(";"):
+            key,sep,val=item.strip().partition("=")
+            if key=="kishin_owner" and sep:return val
+        return ""
     def authorized(self):
+        sid=self.session_id()
+        return bool(sid and OWNER_SESSIONS.get(sid,0)>time.time())
+    def owner_login(self):
+        now=time.time()
+        OWNER_ATTEMPTS[:]=[x for x in OWNER_ATTEMPTS if now-x<60]
+        if len(OWNER_ATTEMPTS)>=10:return self.js(429,{"error":"Try again later"})
+        OWNER_ATTEMPTS.append(now)
         try:
-            scheme,value=self.headers.get("Authorization","").split(" ",1)
-            decoded=base64.b64decode(value,validate=True).decode()
-            return scheme.lower()=="basic" and hmac.compare_digest(decoded.encode(),("owner:"+PASSWORD).encode())
-        except Exception:return False
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=4000:raise ValueError()
+            d=json.loads(self.rfile.read(size))
+            if not READY or d.get("username")!="owner" or not hmac.compare_digest(str(d.get("password","")).encode(),PASSWORD.encode()):return self.js(401,{"error":"Invalid login"})
+            for k,v in list(OWNER_SESSIONS.items()):
+                if v<=now:OWNER_SESSIONS.pop(k,None)
+            sid=secrets.token_urlsafe(32)
+            OWNER_SESSIONS[sid]=now+28800
+            return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner="+sid+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800")
+        except Exception:return self.js(400,{"error":"Invalid login"})
     def do_HEAD(self):self.do_GET()
     def do_GET(self):
         if urlsplit(self.path).path=="/health":return self.reply(200,b"OK","text/plain")
         page_path=urlsplit(self.path).path
         if page_path not in ("/","/owner"):return self.reply(404,b"Not found","text/plain")
         if not READY:return self.reply(200,LOCKED)
-        if not self.authorized():return self.reply(401,b"Owner login required.","text/plain",True)
+        if page_path=="/owner" and not self.authorized():return self.reply(200,OWNER_LOGIN.encode())
         page=PAGE
         if page_path!="/owner":
             page=re.sub(r"<!-- OWNER_NAV_START -->.*?<!-- OWNER_NAV_END -->","",page,flags=re.S)
@@ -100,7 +125,33 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
-            if a in ("checkout_off","checkout_on","payment_state","pause","resume") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a=="owner_logout":
+                OWNER_SESSIONS.pop(self.session_id(),None)
+                return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
+            if a in ("owner_chats","owner_review","owner_chat_pause"):
+                key=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
+                if not key:return self.js(503,{"error":"Chat review needs SUPABASE_SERVICE_ROLE_KEY in Render"})
+                if SUPABASE_URL!="https://sfrdumrhbpnhmhkjzeia.supabase.co":return self.js(503,{"error":"Database configuration invalid"})
+                def admin_get(path):
+                    headers={"apikey":key}
+                    if not key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+key
+                    req=urllib.request.Request(SUPABASE_URL+"/rest/v1/"+path,headers=headers)
+                    with urllib.request.urlopen(req,timeout=15) as res:return json.loads(res.read(2000000))
+                if a=="owner_chats":
+                    rows=admin_get("conversations?select=id,title,created_at&order=created_at.desc&limit=50")
+                    for row in rows:row["paused"]=row["id"] in CHAT_PAUSES
+                    return self.js(200,{"chats":rows})
+                ident=d.get("id")
+                if not uuid_ok(ident):return self.js(400,{"error":"Invalid conversation"})
+                if not admin_get("conversations?id=eq."+ident+"&select=id"):return self.js(404,{"error":"Conversation not found"})
+                if a=="owner_review":
+                    rows=admin_get("chat_messages?conversation_id=eq."+ident+"&select=role,content&order=created_at.desc,id.desc&limit=100")
+                    return self.js(200,{"messages":list(reversed(rows))})
+                if not isinstance(d.get("paused"),bool):return self.js(400,{"error":"Invalid pause setting"})
+                if d["paused"]:CHAT_PAUSES.add(ident)
+                else:CHAT_PAUSES.discard(ident)
+                return self.js(200,{"paused":ident in CHAT_PAUSES})
             if a in ("checkout_off","checkout_on"):
                 global SANDBOX_CHECKOUT
                 SANDBOX_CHECKOUT=a=="checkout_on"
@@ -108,12 +159,14 @@ class Preview(BaseHTTPRequestHandler):
             if a=="payment_state":
                 return self.js(200,{"configured":paypal_preview.configured(),"enabled":SANDBOX_CHECKOUT,"orders":list(SANDBOX_ORDERS.values())[-50:]})
             if a=="payment_create":
+                if not self.authorized():return self.js(403,{"error":"Sandbox checkout is owner-only during private preview"})
                 if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled by owner"})
                 if len(SANDBOX_ORDERS)>=100:return self.js(429,{"error":"Sandbox order limit reached"})
                 order=paypal_preview.create(d.get("credits"))
                 SANDBOX_ORDERS[order["id"]]={"id":order["id"],"credits":order["credits"],"status":"CREATED","sandbox":True}
                 return self.js(200,order)
             if a=="payment_capture":
+                if not self.authorized():return self.js(403,{"error":"Sandbox checkout is owner-only during private preview"})
                 ident=d.get("id")
                 if not isinstance(ident,str) or ident not in SANDBOX_ORDERS:return self.js(404,{"error":"Unknown sandbox order in this server session"})
                 order=SANDBOX_ORDERS[ident]
@@ -170,7 +223,7 @@ class Preview(BaseHTTPRequestHandler):
                     return self.js(200,{"messages":list(reversed(messages))})
                 msg=d.get("message","")
                 if not isinstance(msg,str) or not 1<=len(msg.strip())<=1000:return self.js(400,{"error":"Invalid message"})
-                if PAUSED:return self.js(503,{"error":"AI paused by owner"})
+                if PAUSED or ident in CHAT_PAUSES:return self.js(503,{"error":"AI paused by owner"})
                 previous=[] if ident is None else list(reversed(rest("chat_messages",own+"&conversation_id=eq."+ident+"&select=role,content&order=created_at.desc,id.desc&limit=8")))
                 memories=rest("customer_memories",own+"&select=content&order=created_at.desc&limit=10") if enabled else []
                 response=generate(previous+[{"role":"user","content":msg}],[m["content"] for m in memories])
@@ -183,10 +236,12 @@ class Preview(BaseHTTPRequestHandler):
         except RuntimeError as e:return self.js(503,{"error":str(e)})
         except Exception:return self.js(503,{"error":"Private preview request failed"})
     def do_POST(self):
-        if urlsplit(self.path).path not in ("/chat","/preview-api"):return self.js(404,{"error":"Not found"})
-        if not READY or not self.authorized():return self.js(403,{"error":"Private testing is locked"})
+        if urlsplit(self.path).path not in ("/chat","/preview-api","/owner-login"):return self.js(404,{"error":"Not found"})
+        if not READY:return self.js(403,{"error":"Private testing is locked"})
         if self.headers.get("Origin")!="https://kishin-ai.onrender.com" or self.headers.get("Content-Type")!="application/json":return self.js(403,{"error":"Invalid origin or content type"})
+        if urlsplit(self.path).path=="/owner-login":return self.owner_login()
         if urlsplit(self.path).path=="/preview-api":return self.preview_api()
+        if not self.authorized():return self.js(403,{"error":"Owner sign in required"})
         if PAUSED:return self.js(503,{"error":"AI paused by owner"})
         try:
             size=int(self.headers.get("Content-Length","0"))
