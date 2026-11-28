@@ -49,6 +49,15 @@ def sb(path, token="", body=None, method="GET", prefer=""):
         raw=res.read(2000000)
         return json.loads(raw) if raw else None
 
+def credit_rpc(name,body):
+    key=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
+    if not key or SUPABASE_URL!="https://sfrdumrhbpnhmhkjzeia.supabase.co":
+        raise RuntimeError("Credit database configuration missing")
+    headers={"apikey":key,"Content-Type":"application/json"}
+    if not key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+key
+    req=urllib.request.Request(SUPABASE_URL+"/rest/v1/rpc/"+name,data=json.dumps(body).encode(),headers=headers,method="POST")
+    with urllib.request.urlopen(req,timeout=15) as res:return json.loads(res.read(2000000))
+
 def uuid_ok(v):
     return isinstance(v,str) and bool(re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",v))
 
@@ -220,7 +229,8 @@ class Preview(BaseHTTPRequestHandler):
                 profiles=[{"memory_enabled":False}]
             enabled=bool(profiles[0]["memory_enabled"])
             if a=="state":
-                return self.js(200,{"enabled":enabled,"conversations":rest("conversations",own+"&select=id,title&order=created_at.desc&limit=50"),"memories":rest("customer_memories",own+"&select=id,content&order=created_at.desc&limit=50")})
+                balance=credit_rpc("kishin_trial",{"p_user":uid})
+                return self.js(200,{"balance":balance,"enabled":enabled,"conversations":rest("conversations",own+"&select=id,title&order=created_at.desc&limit=50"),"memories":rest("customer_memories",own+"&select=id,content&order=created_at.desc&limit=50")})
             if a=="memory_toggle":
                 if not isinstance(d.get("enabled"),bool):return self.js(400,{"error":"Invalid setting"})
                 rest("customer_profiles",own,{"memory_enabled":d["enabled"]},"PATCH")
@@ -247,11 +257,12 @@ class Preview(BaseHTTPRequestHandler):
                 if PAUSED or ident in CHAT_PAUSES:return self.js(503,{"error":"AI paused by owner"})
                 previous=[] if ident is None else list(reversed(rest("chat_messages",own+"&conversation_id=eq."+ident+"&select=role,content&order=created_at.desc,id.desc&limit=8")))
                 memories=rest("customer_memories",own+"&select=content&order=created_at.desc&limit=10") if enabled else []
+                request_id=d.get("request_id")
+                if not uuid_ok(request_id):return self.js(400,{"error":"Invalid request ID"})
+                if credit_rpc("kishin_trial",{"p_user":uid})<1:return self.js(402,{"error":"No preview credits remaining"})
                 response=generate(previous+[{"role":"user","content":msg}],[m["content"] for m in memories])
-                if ident is None:
-                    ident=rest("conversations",body={"user_id":uid,"title":msg[:60]},method="POST",prefer="return=representation")[0]["id"]
-                rest("chat_messages",body=[{"user_id":uid,"conversation_id":ident,"role":"user","content":msg},{"user_id":uid,"conversation_id":ident,"role":"assistant","content":response}],method="POST")
-                return self.js(200,{"id":ident,"reply":response})
+                result=credit_rpc("kishin_store_reply",{"p_user":uid,"p_conversation":ident,"p_request":request_id,"p_message":msg,"p_reply":response})
+                return self.js(200,result)
             return self.js(400,{"error":"Unknown action"})
         except urllib.error.HTTPError as e:return self.js(503,{"error":"Account or AI request failed (HTTP "+str(e.code)+"). No paid fallback."})
         except RuntimeError as e:return self.js(503,{"error":str(e)})
