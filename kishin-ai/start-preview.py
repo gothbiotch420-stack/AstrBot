@@ -1,4 +1,7 @@
 import os, re, json, time, hmac, base64, urllib.request, urllib.error
+import paypal_preview
+SANDBOX_ORDERS = {}
+SANDBOX_CHECKOUT = True
 from pathlib import Path
 from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -92,6 +95,26 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
+            if a in ("checkout_off","checkout_on"):
+                global SANDBOX_CHECKOUT
+                SANDBOX_CHECKOUT=a=="checkout_on"
+                return self.js(200,{"enabled":SANDBOX_CHECKOUT})
+            if a=="payment_state":
+                return self.js(200,{"configured":paypal_preview.configured(),"enabled":SANDBOX_CHECKOUT,"orders":list(SANDBOX_ORDERS.values())[-50:]})
+            if a=="payment_create":
+                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled by owner"})
+                if len(SANDBOX_ORDERS)>=100:return self.js(429,{"error":"Sandbox order limit reached"})
+                order=paypal_preview.create(d.get("credits"))
+                SANDBOX_ORDERS[order["id"]]={"id":order["id"],"credits":order["credits"],"status":"CREATED","sandbox":True}
+                return self.js(200,order)
+            if a=="payment_capture":
+                ident=d.get("id")
+                if not isinstance(ident,str) or ident not in SANDBOX_ORDERS:return self.js(404,{"error":"Unknown sandbox order in this server session"})
+                order=SANDBOX_ORDERS[ident]
+                if order["status"]!="COMPLETED":
+                    order=paypal_preview.capture(ident)
+                    SANDBOX_ORDERS[ident]=order
+                return self.js(200,order)
             if a in ("pause","resume"):
                 PAUSED=a=="pause"
                 return self.js(200,{"paused":PAUSED})
