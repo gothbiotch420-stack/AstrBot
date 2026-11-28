@@ -1,5 +1,6 @@
 import os, re, json, time, hmac, base64, urllib.request, urllib.error
 import paypal_preview
+import wallet_preview
 import secrets
 SANDBOX_ORDERS = {}
 SANDBOX_CHECKOUT = True
@@ -156,8 +157,24 @@ class Preview(BaseHTTPRequestHandler):
                 global SANDBOX_CHECKOUT
                 SANDBOX_CHECKOUT=a=="checkout_on"
                 return self.js(200,{"enabled":SANDBOX_CHECKOUT})
+            if a in ("wallet_config","square_pay","venmo_create") and not self.authorized():return self.js(403,{"error":"Owner sign in required"})
+            if a=="wallet_config":return self.js(200,wallet_preview.config())
+            if a=="square_pay":
+                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled"})
+                if len(SANDBOX_ORDERS)>=100:return self.js(429,{"error":"Sandbox order limit reached"})
+                order=wallet_preview.pay(d.get("source"),d.get("credits"),d.get("key"))
+                SANDBOX_ORDERS[order["id"]]=order
+                return self.js(200,order)
+            if a=="venmo_create":
+                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled"})
+                if len(SANDBOX_ORDERS)>=100:return self.js(429,{"error":"Sandbox order limit reached"})
+                credits=d.get("credits")
+                if type(credits) is not int or credits not in paypal_preview.PACKAGES:return self.js(400,{"error":"Invalid package"})
+                order=paypal_preview.request("/v2/checkout/orders","POST",{"intent":"CAPTURE","purchase_units":[{"reference_id":str(credits),"custom_id":"kishin-sandbox-"+secrets.token_hex(16),"amount":{"currency_code":"USD","value":paypal_preview.PACKAGES[credits]}}]})
+                SANDBOX_ORDERS[order["id"]]={"id":order["id"],"credits":credits,"status":"CREATED","sandbox":True,"provider":"PayPal/Venmo test"}
+                return self.js(200,{"id":order["id"]})
             if a=="payment_state":
-                return self.js(200,{"configured":paypal_preview.configured(),"enabled":SANDBOX_CHECKOUT,"orders":list(SANDBOX_ORDERS.values())[-50:]})
+                return self.js(200,{"configured":paypal_preview.configured(),"square_configured":wallet_preview.config()["square"],"enabled":SANDBOX_CHECKOUT,"orders":list(SANDBOX_ORDERS.values())[-50:]})
             if a=="payment_create":
                 if not self.authorized():return self.js(403,{"error":"Sandbox checkout is owner-only during private preview"})
                 if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled by owner"})
