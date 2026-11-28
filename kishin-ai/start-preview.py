@@ -58,6 +58,28 @@ def credit_rpc(name,body):
     req=urllib.request.Request(SUPABASE_URL+"/rest/v1/rpc/"+name,data=json.dumps(body).encode(),headers=headers,method="POST")
     with urllib.request.urlopen(req,timeout=15) as res:return json.loads(res.read(2000000))
 
+def sandbox_records(query):
+    key=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
+    if not key or SUPABASE_URL!="https://sfrdumrhbpnhmhkjzeia.supabase.co":
+        raise RuntimeError("Sandbox database configuration missing")
+    headers={"apikey":key}
+    if not key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+key
+    req=urllib.request.Request(SUPABASE_URL+"/rest/v1/sandbox_checkout_orders?"+query,headers=headers)
+    with urllib.request.urlopen(req,timeout=15) as res:return json.loads(res.read(2000000))
+
+def sandbox_customer(token):
+    if not isinstance(token,str) or not 1<=len(token)<=8192:raise RuntimeError("Sign in to a confirmed test customer account in Profile first")
+    u=sb("/auth/v1/user",token)
+    if not uuid_ok(u.get("id")) or not u.get("email_confirmed_at"):raise RuntimeError("Confirmed test customer account required")
+    return u["id"]
+
+def store_sandbox_order(uid,provider,order_id,credits):
+    return credit_rpc("kishin_sandbox_order",{"p_user":uid,"p_provider":provider,"p_order":order_id,"p_credits":credits})
+
+def finish_sandbox(provider,order,capture):
+    from decimal import Decimal
+    return credit_rpc("kishin_sandbox_capture",{"p_provider":provider,"p_order":order["id"],"p_capture":capture,"p_cents":int(Decimal(order["amount"])*100),"p_credits":order["credits"]})
+
 def uuid_ok(v):
     return isinstance(v,str) and bool(re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",v))
 
@@ -170,40 +192,43 @@ class Preview(BaseHTTPRequestHandler):
                 global SANDBOX_CHECKOUT
                 SANDBOX_CHECKOUT=a=="checkout_on"
                 return self.js(200,{"enabled":SANDBOX_CHECKOUT})
-            if a in ("wallet_config","square_pay","venmo_create") and not self.authorized():return self.js(403,{"error":"Owner sign in required"})
-            if a=="wallet_config":return self.js(200,wallet_preview.config())
-            if a=="square_pay":
-                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled"})
-                if len(SANDBOX_ORDERS)>=100:return self.js(429,{"error":"Sandbox order limit reached"})
-                order=wallet_preview.pay(d.get("source"),d.get("credits"),d.get("key"))
-                SANDBOX_ORDERS[order["id"]]=order
-                return self.js(200,order)
-            if a=="venmo_create":
-                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled"})
-                if len(SANDBOX_ORDERS)>=100:return self.js(429,{"error":"Sandbox order limit reached"})
+            if a in ("wallet_config","square_pay","venmo_create","payment_create","payment_capture") and not self.authorized():return self.js(403,{"error":"Owner sign in required for sandbox checkout"})
+            if a=="wallet_config":
+                sandbox_customer(d.get("token"))
+                return self.js(200,wallet_preview.config())
+            if a=="payment_state":
+                rows=sandbox_records("select=provider,provider_order_id,credits,amount_cents,status,created_at,verified_at&order=created_at.desc&limit=50")
+                orders=[{"id":x["provider_order_id"],"provider":x["provider"],"credits":x["credits"],"amount":format(x["amount_cents"]/100,".2f"),"status":x["status"],"created_at":x["created_at"]} for x in rows]
+                return self.js(200,{"configured":paypal_preview.configured(),"square_configured":wallet_preview.config()["square"],"enabled":SANDBOX_CHECKOUT,"orders":orders})
+            if a in ("square_pay","venmo_create","payment_create"):
+                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled by owner"})
+                uid=sandbox_customer(d.get("token"))
                 credits=d.get("credits")
                 if type(credits) is not int or credits not in paypal_preview.PACKAGES:return self.js(400,{"error":"Invalid package"})
-                order=paypal_preview.request("/v2/checkout/orders","POST",{"intent":"CAPTURE","purchase_units":[{"reference_id":str(credits),"custom_id":"kishin-sandbox-"+secrets.token_hex(16),"amount":{"currency_code":"USD","value":paypal_preview.PACKAGES[credits]}}]})
-                SANDBOX_ORDERS[order["id"]]={"id":order["id"],"credits":credits,"status":"CREATED","sandbox":True,"provider":"PayPal/Venmo test"}
-                return self.js(200,{"id":order["id"]})
-            if a=="payment_state":
-                return self.js(200,{"configured":paypal_preview.configured(),"square_configured":wallet_preview.config()["square"],"enabled":SANDBOX_CHECKOUT,"orders":list(SANDBOX_ORDERS.values())[-50:]})
-            if a=="payment_create":
-                if not self.authorized():return self.js(403,{"error":"Sandbox checkout is owner-only during private preview"})
-                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled by owner"})
-                if len(SANDBOX_ORDERS)>=100:return self.js(429,{"error":"Sandbox order limit reached"})
-                order=paypal_preview.create(d.get("credits"))
-                SANDBOX_ORDERS[order["id"]]={"id":order["id"],"credits":order["credits"],"status":"CREATED","sandbox":True}
-                return self.js(200,order)
+                if a=="square_pay":
+                    key=d.get("key")
+                    if not uuid_ok(key):return self.js(400,{"error":"Invalid payment request"})
+                    # Bind the Square idempotency key to the signed-in account before capture.
+                    store_sandbox_order(uid,"square",key,credits)
+                    order=wallet_preview.pay(d.get("source"),credits,key)
+                    capture=order["id"]
+                    order["id"]=key
+                    return self.js(200,finish_sandbox("square",order,capture))
+                if a=="venmo_create":
+                    order=paypal_preview.request("/v2/checkout/orders","POST",{"intent":"CAPTURE","purchase_units":[{"reference_id":str(credits),"custom_id":"kishin-sandbox-"+secrets.token_hex(16),"amount":{"currency_code":"USD","value":paypal_preview.PACKAGES[credits]}}]})
+                else:
+                    order=paypal_preview.create(credits)
+                store_sandbox_order(uid,"paypal",order["id"],credits)
+                return self.js(200,{"id":order["id"],**({"url":order["url"]} if "url" in order else {})})
             if a=="payment_capture":
-                if not self.authorized():return self.js(403,{"error":"Sandbox checkout is owner-only during private preview"})
                 ident=d.get("id")
-                if not isinstance(ident,str) or ident not in SANDBOX_ORDERS:return self.js(404,{"error":"Unknown sandbox order in this server session"})
-                order=SANDBOX_ORDERS[ident]
-                if order["status"]!="COMPLETED":
-                    order=paypal_preview.capture(ident)
-                    SANDBOX_ORDERS[ident]=order
-                return self.js(200,order)
+                if not isinstance(ident,str) or not re.fullmatch("[A-Z0-9]{1,36}",ident):return self.js(400,{"error":"Invalid sandbox order"})
+                rows=sandbox_records("provider=eq.paypal&provider_order_id=eq."+ident+"&select=provider_order_id,user_id,credits,amount_cents,status,capture_id")
+                if not rows:return self.js(404,{"error":"Unknown sandbox order"})
+                # Only the owner can reconcile orders; the recipient is the stored test customer, never a browser-supplied user ID.
+                order=paypal_preview.capture(ident)
+                if order["credits"]!=rows[0]["credits"]:return self.js(409,{"error":"Order package mismatch"})
+                return self.js(200,finish_sandbox("paypal",order,order["capture"]))
             if a in ("pause","resume"):
                 PAUSED=a=="pause"
                 return self.js(200,{"paused":PAUSED})
