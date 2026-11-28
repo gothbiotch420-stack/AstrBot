@@ -84,10 +84,15 @@ class Preview(BaseHTTPRequestHandler):
     def do_HEAD(self):self.do_GET()
     def do_GET(self):
         if urlsplit(self.path).path=="/health":return self.reply(200,b"OK","text/plain")
-        if urlsplit(self.path).path!="/":return self.reply(404,b"Not found","text/plain")
+        page_path=urlsplit(self.path).path
+        if page_path not in ("/","/owner"):return self.reply(404,b"Not found","text/plain")
         if not READY:return self.reply(200,LOCKED)
         if not self.authorized():return self.reply(401,b"Owner login required.","text/plain",True)
-        return self.reply(200,PAGE.encode())
+        page=PAGE
+        if page_path!="/owner":
+            page=re.sub(r"<!-- OWNER_NAV_START -->.*?<!-- OWNER_NAV_END -->","",page,flags=re.S)
+            page=re.sub(r"<!-- OWNER_PANEL_START -->.*?<!-- OWNER_PANEL_END -->","",page,flags=re.S)
+        return self.reply(200,page.encode())
     def js(self,status,data):self.reply(status,json.dumps(data).encode(),"application/json")
     def preview_api(self):
         global PAUSED
@@ -95,6 +100,7 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
             if a in ("checkout_off","checkout_on"):
                 global SANDBOX_CHECKOUT
                 SANDBOX_CHECKOUT=a=="checkout_on"
