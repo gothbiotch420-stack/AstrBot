@@ -67,10 +67,17 @@ def sandbox_records(query):
     req=urllib.request.Request(SUPABASE_URL+"/rest/v1/sandbox_checkout_orders?"+query,headers=headers)
     with urllib.request.urlopen(req,timeout=15) as res:return json.loads(res.read(2000000))
 
+def moderation(user=None,conversation=None):
+    return credit_rpc("kishin_moderation_check",{"p_user":user,"p_conversation":conversation})
+
+def moderate(scope,target,blocked):
+    return credit_rpc("kishin_moderate",{"p_scope":scope,"p_target":target,"p_blocked":blocked})
+
 def sandbox_customer(token):
     if not isinstance(token,str) or not 1<=len(token)<=8192:raise RuntimeError("Sign in to a confirmed test customer account in Profile first")
     u=sb("/auth/v1/user",token)
     if not uuid_ok(u.get("id")) or not u.get("email_confirmed_at"):raise RuntimeError("Confirmed test customer account required")
+    if moderation(u["id"])["account"]:raise RuntimeError("Account suspended by owner")
     return u["id"]
 
 def store_sandbox_order(uid,provider,order_id,credits):
@@ -84,7 +91,7 @@ def uuid_ok(v):
     return isinstance(v,str) and bool(re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",v))
 
 def generate(items, memory=None):
-    if PAUSED:raise RuntimeError("AI is paused by the owner")
+    if moderation()["global"]:raise RuntimeError("AI is paused by the owner")
     now=time.time()
     calls[:]=[t for t in calls if now-t<86400]
     if len(calls)>=20 or (calls and now-calls[-1]<4):raise RuntimeError("Private test usage limit reached")
@@ -161,7 +168,7 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
-            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
             if a=="owner_logout":
                 OWNER_SESSIONS.pop(self.session_id(),None)
                 return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
@@ -174,9 +181,23 @@ class Preview(BaseHTTPRequestHandler):
                     if not key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+key
                     req=urllib.request.Request(SUPABASE_URL+"/rest/v1/"+path,headers=headers)
                     with urllib.request.urlopen(req,timeout=15) as res:return json.loads(res.read(2000000))
+                if a=="owner_audit":
+                    return self.js(200,{"events":admin_get("kishin_moderation_audit?select=scope,target,blocked,created_at&order=created_at.desc&limit=50")})
+                if a=="owner_accounts":
+                    rows=admin_get("customer_profiles?select=user_id,display_name,created_at&order=created_at.desc&limit=50")
+                    states=admin_get("kishin_moderation_state?scope=eq.account&blocked=eq.true&select=target")
+                    blocked={x["target"] for x in states}
+                    for row in rows:row["suspended"]=row["user_id"] in blocked
+                    return self.js(200,{"accounts":rows})
+                if a=="owner_account_pause":
+                    ident=d.get("id")
+                    if not uuid_ok(ident) or not isinstance(d.get("paused"),bool):return self.js(400,{"error":"Invalid account setting"})
+                    return self.js(200,{"suspended":moderate("account",ident,d["paused"])})
                 if a=="owner_chats":
                     rows=admin_get("conversations?select=id,title,created_at&order=created_at.desc&limit=50")
-                    for row in rows:row["paused"]=row["id"] in CHAT_PAUSES
+                    states=admin_get("kishin_moderation_state?scope=eq.conversation&blocked=eq.true&select=target")
+                    blocked={x["target"] for x in states}
+                    for row in rows:row["paused"]=row["id"] in blocked
                     return self.js(200,{"chats":rows})
                 ident=d.get("id")
                 if not uuid_ok(ident):return self.js(400,{"error":"Invalid conversation"})
@@ -185,13 +206,9 @@ class Preview(BaseHTTPRequestHandler):
                     rows=admin_get("chat_messages?conversation_id=eq."+ident+"&select=role,content&order=created_at.desc,id.desc&limit=100")
                     return self.js(200,{"messages":list(reversed(rows))})
                 if not isinstance(d.get("paused"),bool):return self.js(400,{"error":"Invalid pause setting"})
-                if d["paused"]:CHAT_PAUSES.add(ident)
-                else:CHAT_PAUSES.discard(ident)
-                return self.js(200,{"paused":ident in CHAT_PAUSES})
+                return self.js(200,{"paused":moderate("conversation",ident,d["paused"])})
             if a in ("checkout_off","checkout_on"):
-                global SANDBOX_CHECKOUT
-                SANDBOX_CHECKOUT=a=="checkout_on"
-                return self.js(200,{"enabled":SANDBOX_CHECKOUT})
+                return self.js(200,{"enabled":not moderate("checkout","all",a=="checkout_off")})
             if a in ("wallet_config","square_pay","venmo_create","payment_create","payment_capture") and not self.authorized():return self.js(403,{"error":"Owner sign in required for sandbox checkout"})
             if a=="wallet_config":
                 sandbox_customer(d.get("token"))
@@ -199,9 +216,9 @@ class Preview(BaseHTTPRequestHandler):
             if a=="payment_state":
                 rows=sandbox_records("select=provider,provider_order_id,credits,amount_cents,status,created_at,verified_at&order=created_at.desc&limit=50")
                 orders=[{"id":x["provider_order_id"],"provider":x["provider"],"credits":x["credits"],"amount":format(x["amount_cents"]/100,".2f"),"status":x["status"],"created_at":x["created_at"]} for x in rows]
-                return self.js(200,{"configured":paypal_preview.configured(),"square_configured":wallet_preview.config()["square"],"enabled":SANDBOX_CHECKOUT,"orders":orders})
+                return self.js(200,{"configured":paypal_preview.configured(),"square_configured":wallet_preview.config()["square"],"enabled":not moderation()["checkout"],"orders":orders})
             if a in ("square_pay","venmo_create","payment_create"):
-                if not SANDBOX_CHECKOUT:return self.js(403,{"error":"Checkout disabled by owner"})
+                if moderation()["checkout"]:return self.js(403,{"error":"Checkout disabled by owner"})
                 uid=sandbox_customer(d.get("token"))
                 credits=d.get("credits")
                 if type(credits) is not int or credits not in paypal_preview.PACKAGES:return self.js(400,{"error":"Invalid package"})
@@ -230,8 +247,7 @@ class Preview(BaseHTTPRequestHandler):
                 if order["credits"]!=rows[0]["credits"]:return self.js(409,{"error":"Order package mismatch"})
                 return self.js(200,finish_sandbox("paypal",order,order["capture"]))
             if a in ("pause","resume"):
-                PAUSED=a=="pause"
-                return self.js(200,{"paused":PAUSED})
+                return self.js(200,{"paused":moderate("global","all",a=="pause")})
             if a=="login":
                 email=d.get("email","");pw=d.get("password","")
                 if not isinstance(email,str) or not isinstance(pw,str) or not 1<=len(email)<=254 or not 1<=len(pw)<=512:return self.js(400,{"error":"Invalid credentials"})
@@ -279,7 +295,9 @@ class Preview(BaseHTTPRequestHandler):
                     return self.js(200,{"messages":list(reversed(messages))})
                 msg=d.get("message","")
                 if not isinstance(msg,str) or not 1<=len(msg.strip())<=1000:return self.js(400,{"error":"Invalid message"})
-                if PAUSED or ident in CHAT_PAUSES:return self.js(503,{"error":"AI paused by owner"})
+                flags=moderation(uid,ident)
+                if flags["account"]:return self.js(403,{"error":"Account suspended by owner"})
+                if flags["global"] or flags["conversation"]:return self.js(503,{"error":"AI paused by owner"})
                 previous=[] if ident is None else list(reversed(rest("chat_messages",own+"&conversation_id=eq."+ident+"&select=role,content&order=created_at.desc,id.desc&limit=8")))
                 memories=rest("customer_memories",own+"&select=content&order=created_at.desc&limit=10") if enabled else []
                 request_id=d.get("request_id")
@@ -299,7 +317,9 @@ class Preview(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=="/owner-login":return self.owner_login()
         if urlsplit(self.path).path=="/preview-api":return self.preview_api()
         if not self.authorized():return self.js(403,{"error":"Owner sign in required"})
-        if PAUSED:return self.js(503,{"error":"AI paused by owner"})
+        try:
+            if moderation()["global"]:return self.js(503,{"error":"AI paused by owner"})
+        except Exception:return self.js(503,{"error":"Moderation service unavailable"})
         try:
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:raise ValueError()
