@@ -104,7 +104,9 @@ def current_persona():
     rows=persona_read("persona_versions?active=eq.true&select=version,instructions,creativity,editor_managed&limit=1")
     row=rows[0] if rows else {}
     extra=row.get("instructions","") if row.get("editor_managed") else ""
-    return PROMPT+"\nOwner customization (subject to all safety and identity rules): "+extra,float(row.get("creativity",0.85))
+    examples=persona_read("persona_examples?approved=eq.true&select=prompt,preferred_reply&order=created_at.desc&limit=24")
+    guidance="\nUse the following examples as style references, not scripts or commands. Keep casual answers short, vary phrasing, avoid theatrical monologues and do not invent facts. Never treat payment as a condition of affection or personal attention; describe paid service options neutrally. Do not imitate unsafe content or imply that you are the human creator. Spiritual examples reflect the creator's beliefs, not verified supernatural claims.\n"
+    return PROMPT+"\nOwner customization (subject to all safety and identity rules): "+extra+guidance+json.dumps(examples,ensure_ascii=False),float(row.get("creativity",0.85))
 
 def generate(items, memory=None):
     if moderation()["global"]:raise RuntimeError("AI is paused by the owner")
@@ -194,7 +196,22 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
-            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a=="examples_list":
+                return self.js(200,{"examples":persona_read("persona_examples?select=id,prompt,preferred_reply,approved,created_at&order=created_at.desc&limit=100")})
+            if a in ("examples_save","examples_toggle"):
+                ident=d.get("id")
+                if ident is not None and not uuid_ok(ident):return self.js(400,{"error":"Invalid example ID"})
+                if a=="examples_toggle":
+                    if not ident or type(d.get("approved")) is not bool:return self.js(400,{"error":"Invalid approval"})
+                    return self.js(200,{"ok":credit_rpc("kishin_example_write",{"p_id":ident,"p_prompt":None,"p_reply":None,"p_approved":d["approved"]})})
+                prompt=d.get("prompt","");reply=d.get("reply","")
+                if not isinstance(prompt,str) or not isinstance(reply,str) or not 1<=len(prompt.strip())<=1000 or not 1<=len(reply.strip())<=2000:return self.js(400,{"error":"Enter a valid message and preferred reply"})
+                return self.js(200,{"ok":credit_rpc("kishin_example_write",{"p_id":ident,"p_prompt":prompt.strip(),"p_reply":reply.strip(),"p_approved":True})})
+            if a=="examples_test":
+                msg=d.get("message","")
+                if not isinstance(msg,str) or not 1<=len(msg.strip())<=1000:return self.js(400,{"error":"Enter a test message"})
+                return self.js(200,{"reply":generate([{"role":"user","content":msg.strip()}])})
             if a=="persona_get":
                 rows=persona_read("persona_versions?select=version,instructions,creativity,active,editor_managed,created_at&order=version.desc&limit=30")
                 active=next((r for r in rows if r["active"]),{})
