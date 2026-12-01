@@ -104,7 +104,7 @@ def persona_read(path):
 def research_sources(query):
     url="https://www.ebi.ac.uk/europepmc/webservices/rest/search?"+urlencode({"query":query,"format":"json","resultType":"core","pageSize":5})
     req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"KishinAI/1.0 (owner initiated academic research)"})
-    with urllib.request.urlopen(req,timeout=12) as response:
+    with urllib.request.urlopen(req,timeout=25) as response:
         data=json.loads(response.read(2000000))
     sources=[]
     for item in data.get("resultList",{}).get("result",[])[:5]:
@@ -113,7 +113,7 @@ def research_sources(query):
         ident=str(item.get("id",""))
         src=str(item.get("source",""))
         link="https://doi.org/"+doi if re.fullmatch(r"10\.\d{4,9}/[^\s]+",doi) else ("https://europepmc.org/article/"+src+"/"+ident if re.fullmatch(r"[A-Z]+",src) and re.fullmatch(r"[A-Za-z0-9.-]+",ident) else "")
-        abstract=unescape(re.sub(r"<[^>]+>"," ",str(item.get("abstractText",""))))[:1800]
+        abstract=unescape(re.sub(r"<[^>]+>"," ",str(item.get("abstractText") or "")))[:1000]
         if title and link:sources.append({"title":title,"year":str(item.get("pubYear","")),"url":link,"abstract":abstract,"type":str(item.get("pubType",""))[:150]})
     return sources
 
@@ -235,9 +235,17 @@ class Preview(BaseHTTPRequestHandler):
                 if not isinstance(topic,str) or not 1<=len(topic.strip())<=300:return self.js(400,{"error":"Enter a research query up to 300 characters"})
                 if moderation()["global"]:return self.js(403,{"error":"AI is paused"})
                 if len([t for t in calls if time.time()-t<86400])>=20:return self.js(429,{"error":"Private test usage limit reached"})
-                sources=research_sources(topic.strip())
+                try:
+                    sources=research_sources(topic.strip())
+                except Exception as e:
+                    print("Research source failure: "+type(e).__name__,flush=True)
+                    return self.js(503,{"error":"Scholarly source connection failed ("+type(e).__name__+"). No paid fallback."})
                 if not sources:return self.js(404,{"error":"No matching scholarly records; try a shorter keyword query"})
-                analysis=generate([{"role":"user","content":"Research question: "+topic.strip()+"\nRetrieved records: "+json.dumps(sources,ensure_ascii=False)}],research=True)
+                try:
+                    analysis=generate([{"role":"user","content":"Research question: "+topic.strip()+"\nRetrieved records: "+json.dumps(sources,ensure_ascii=False)}],research=True)
+                except Exception as e:
+                    print("Research analysis failure: "+type(e).__name__,flush=True)
+                    return self.js(503,{"error":"Research AI analysis failed ("+type(e).__name__+"). No paid fallback."})
                 refs="Europe PMC records (abstracts/metadata only):\n"+"\n".join(str(i+1)+". "+s["title"]+" ("+s["year"]+") "+s["url"] for i,s in enumerate(sources))
                 draft=analysis[:2300]+"\n\n"+refs[:1600]
                 ident=credit_rpc("kishin_identity_create",{"p_category":"knowledge","p_topic":topic.strip(),"p_draft":draft,"p_source":"Europe PMC; abstracts and metadata only. Review citations before approval."})
@@ -488,7 +496,9 @@ class Preview(BaseHTTPRequestHandler):
             return self.js(400,{"error":"Unknown action"})
         except urllib.error.HTTPError as e:return self.js(503,{"error":"Account or AI request failed (HTTP "+str(e.code)+"). No paid fallback."})
         except RuntimeError as e:return self.js(503,{"error":str(e)})
-        except Exception:return self.js(503,{"error":"Private preview request failed"})
+        except Exception as e:
+            print("Preview request failure: "+type(e).__name__,flush=True)
+            return self.js(503,{"error":"Private preview request failed ("+type(e).__name__+")"})
     def do_POST(self):
         if urlsplit(self.path).path not in ("/chat","/preview-api","/owner-login"):return self.js(404,{"error":"Not found"})
         if not READY:return self.js(403,{"error":"Private testing is locked"})
@@ -514,7 +524,7 @@ class Preview(BaseHTTPRequestHandler):
         if len(calls)>=20 or (calls and now-calls[-1]<4):return self.js(429,{"error":"Private test usage limit reached"})
         calls.append(now)
         url=f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
-        try:prompt,creativity=current_persona()
+        try:prompt,creativity=current_persona(" ".join(m["content"] for m in items[-4:] if m["role"]=="user"))
         except Exception:return self.js(503,{"error":"Personality database unavailable"})
         req=urllib.request.Request(url,data=json.dumps({"model":MODEL,"messages":[{"role":"system","content":prompt}]+items,"max_tokens":240,"temperature":0.85}).encode(),headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},method="POST")
         try:
