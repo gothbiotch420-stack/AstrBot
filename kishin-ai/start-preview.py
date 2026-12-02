@@ -401,7 +401,7 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
-            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score","queue_list","queue_add","queue_propose","queue_action","queue_run","network_list","network_add","network_review","network_suggest","goals_list","goal_add","goal_status","goal_milestone","queue_next","adaptive_list","adaptive_analyze","adaptive_review") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score","queue_list","queue_add","queue_propose","queue_action","queue_run","network_list","network_add","network_review","network_suggest","goals_list","goal_add","goal_status","goal_milestone","queue_next","adaptive_list","adaptive_analyze","adaptive_review","benchmark_list","benchmark_add","benchmark_generate","benchmark_run","benchmark_review") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
             if a=="queue_list":
                 return self.js(200,{"items":persona_read("kishin_research_queue?select=*&order=priority.asc,created_at.asc&limit=200")})
             if a=="queue_add":
@@ -446,6 +446,64 @@ class Preview(BaseHTTPRequestHandler):
                 if not uuid_ok(ident) or action not in ("approve","reject","priority","recover") or (action=="priority" and (type(priority) is not int or priority not in (1,2,3))):return self.js(400,{"error":"Invalid queue action"})
                 ok=credit_rpc("kishin_queue_action",{"p_id":ident,"p_action":action,"p_priority":priority})
                 return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Queue status changed or recovery not yet available"})
+            if a=="benchmark_list":
+                return self.js(200,{"items":persona_read("kishin_dynamic_benchmarks?select=*&order=created_at.desc&limit=200")})
+            if a in ("benchmark_add","benchmark_generate"):
+                category=d.get("category","")
+                categories=("reasoning","independence","creativity","knowledge","metacognition","conversation","ethics","uncertainty")
+                if category not in categories:return self.js(400,{"error":"Choose a benchmark category"})
+                origin="owner"
+                if a=="benchmark_generate":
+                    if moderation()["global"]:return self.js(403,{"error":"AI is paused"})
+                    now=time.time()
+                    calls[:]=[t for t in calls if now-t<86400]
+                    if len(calls)>=20 or (calls and now-calls[-1]<4):return self.js(429,{"error":"Private test usage limit reached"})
+                    calls.append(now)
+                    existing=persona_read("kishin_dynamic_benchmarks?select=prompt&category=eq."+category+"&order=created_at.desc&limit=20")
+                    instruction="Design ONE novel, safe, self-contained cognitive test for the selected category. Do not answer it. Return only a JSON object with prompt and rubric strings. Rubric must define 0, 1 and 2 points clearly. Avoid repeating existing questions or using personal data. Test reasoning, not claims of consciousness. Do not require current external facts or tools. For conversation, use an unfamiliar natural message and score style, relevance, groundedness and truthfulness."
+                    data={"category":category,"existing":[x["prompt"] for x in existing]+[t["prompt"] for t in COGNITIVE_TESTS]}
+                    try:
+                        raw,finish=model_completion(instruction,[{"role":"user","content":json.dumps(data)}],500,0.7)
+                        decoder=json.JSONDecoder()
+                        result=None
+                        for m in re.finditer(r"\{",raw):
+                            try:
+                                candidate,_=decoder.raw_decode(raw[m.start():])
+                                if isinstance(candidate,dict) and isinstance(candidate.get("prompt"),str) and isinstance(candidate.get("rubric"),str):
+                                    result=candidate;break
+                            except ValueError:continue
+                        if not result:return self.js(422,{"error":"Generator returned an invalid question; try again or add one manually"})
+                        question=result["prompt"];rubric=result["rubric"];origin="generated"
+                    except Exception:return self.js(503,{"error":"Benchmark generation failed; no paid fallback"})
+                else:
+                    question=d.get("prompt","");rubric=d.get("rubric","")
+                if not isinstance(question,str) or not 1<=len(question.strip())<=2000 or not isinstance(rubric,str) or not 1<=len(rubric.strip())<=2000:return self.js(400,{"error":"Question and rubric are required, each up to 2000 characters"})
+                if any(question.strip().lower()==t["prompt"].strip().lower() for t in COGNITIVE_TESTS):return self.js(409,{"error":"This is an existing fixed test; choose an unfamiliar question"})
+                ident=credit_rpc("kishin_benchmark_add",{"p_category":category,"p_prompt":question,"p_rubric":rubric,"p_origin":origin})
+                return self.js(200 if ident else 409,{"id":ident,"error":"" if ident else "This benchmark question already exists"})
+            if a=="benchmark_run":
+                ident=d.get("id")
+                if not uuid_ok(ident):return self.js(400,{"error":"Invalid benchmark"})
+                if moderation()["global"]:return self.js(403,{"error":"AI is paused"})
+                now=time.time()
+                calls[:]=[t for t in calls if now-t<86400]
+                if len(calls)>=20 or (calls and now-calls[-1]<4):return self.js(429,{"error":"Private test usage limit reached"})
+                rows=persona_read("kishin_dynamic_benchmarks?id=eq."+ident+"&status=eq.ready&select=prompt&limit=1")
+                if not rows or not credit_rpc("kishin_benchmark_claim",{"p_id":ident}):return self.js(409,{"error":"Benchmark already used or unavailable"})
+                try:
+                    versions=persona_read("persona_versions?active=eq.true&select=version&limit=1")
+                    journal=persona_read("kishin_identity_journal?status=eq.approved&select=id&limit=1000")
+                    answer=generate([{"role":"user","content":rows[0]["prompt"]}])
+                    ok=credit_rpc("kishin_benchmark_finish",{"p_id":ident,"p_answer":answer,"p_model":MODEL,"p_version":versions[0]["version"] if versions else None,"p_journal_count":len(journal)})
+                    if not ok:raise RuntimeError("Could not save answer")
+                    return self.js(200,{"answer":answer})
+                except Exception:
+                    return self.js(503,{"error":"Benchmark interrupted. Recover the running item after five minutes. No paid fallback."})
+            if a=="benchmark_review":
+                ident=d.get("id");action=d.get("decision");score=d.get("score");note=d.get("note","")
+                if not uuid_ok(ident) or action not in ("score","retire","recover") or not isinstance(note,str) or len(note)>3000 or (action=="score" and (type(score) is not int or score not in (0,1,2))):return self.js(400,{"error":"Invalid benchmark review"})
+                ok=credit_rpc("kishin_benchmark_review",{"p_id":ident,"p_action":action,"p_score":score if action=="score" else None,"p_note":note})
+                return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Status changed or recovery not yet available"})
             if a=="adaptive_list":
                 return self.js(200,{"actions":persona_read("kishin_adaptive_actions?select=*&order=priority.asc,created_at.desc&limit=200")})
             if a=="adaptive_analyze":
@@ -477,6 +535,11 @@ class Preview(BaseHTTPRequestHandler):
                         proposals.append(("research:breadth","research","Expand intellectual exploration","Review existing research topics and recorded disciplines. Use Research Queue to propose an unfamiliar academic discipline, approve and run the investigation, then verify its sources and record a distinct discipline milestone. Avoid counting another AI-development topic as a new discipline.",{"current":len(milestones),"target":g["target"],"disciplines":[m["label"] for m in milestones],"goal_id":g["id"]},1))
                 if "connections" in goals and snapshot["connections"]<goals["connections"]["target"]:
                     proposals.append(("knowledge:integration","knowledge","Expand approved knowledge connections","Open Knowledge Network, suggest connections, and review both notes before approving a meaningful conceptual relationship. Add manual connections where the keyword suggestions miss relevant relationships.",{"current":snapshot["connections"],"target":goals["connections"]["target"],"goal_id":goals["connections"]["id"]},2))
+                dynamic=persona_read("kishin_dynamic_benchmarks?status=eq.scored&select=id,category,score,owner_note,origin&order=scored_at.desc&limit=100")
+                for category in sorted(set(r["category"] for r in dynamic)):
+                    latest=[r for r in dynamic if r["category"]==category][:3]
+                    if not latest or latest[0]["score"]==2:continue
+                    proposals.append(("dynamic:"+category,"architecture","Improve unfamiliar "+category+" performance","Review the latest unfamiliar benchmark and its scoring rubric. Identify the specific error, propose a bounded improvement, then test a different question before recording the outcome. Latest feedback: "+(latest[0].get("owner_note") or "No feedback recorded.")[:800],{"baseline_scores":[r["score"] for r in latest],"benchmark_ids":[r["id"] for r in latest],"category":category},1))
                 added=0
                 for key,kind,title,recommendation,evidence,priority in sorted(proposals,key=lambda p:p[-1])[:12]:
                     ident=credit_rpc("kishin_adaptive_add",{"p_key":key,"p_kind":kind,"p_title":title,"p_recommendation":recommendation,"p_evidence":evidence,"p_priority":priority})
