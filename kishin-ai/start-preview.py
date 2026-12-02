@@ -289,7 +289,86 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
-            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score","queue_list","queue_add","queue_propose","queue_action","queue_run","network_list","network_add","network_review","network_suggest") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a=="queue_list":
+                return self.js(200,{"items":persona_read("kishin_research_queue?select=*&order=priority.asc,created_at.asc&limit=200")})
+            if a=="queue_add":
+                topic=d.get("topic","");rationale=d.get("rationale","");priority=d.get("priority",2)
+                if not isinstance(topic,str) or not 1<=len(topic.strip())<=300 or not isinstance(rationale,str) or len(rationale)>1500 or type(priority) is not int or priority not in (1,2,3):return self.js(400,{"error":"Invalid research proposal"})
+                ident=credit_rpc("kishin_queue_add",{"p_topic":topic.strip(),"p_rationale":rationale,"p_priority":priority,"p_origin":"owner"})
+                return self.js(200,{"id":ident})
+            if a=="queue_propose":
+                focus=d.get("focus","")
+                if not isinstance(focus,str) or len(focus)>300:return self.js(400,{"error":"Invalid focus"})
+                notes=persona_read("kishin_identity_journal?status=eq.approved&select=topic,approved_text&order=reviewed_at.desc&limit=10")
+                existing=persona_read("kishin_research_queue?select=topic&limit=100")
+                result=generate([{"role":"user","content":json.dumps({"focus":focus,"notes":[{"topic":n["topic"],"note":n["approved_text"][:300]} for n in notes],"existing":existing},ensure_ascii=False)}],review_stage="Propose three different public scholarly research queries suitable for Europe PMC, based on the supplied notes and focus. Avoid private information and duplicates. Return ONLY a JSON array of objects with topic (short keyword query, maximum 200 characters), rationale (one sentence), and priority (1 high, 2 medium, 3 low).")
+                try:
+                    raw=result.strip()
+                    if raw.startswith("```"):
+                        raw=raw.split("\n",1)[-1].rsplit("```",1)[0].strip()
+                    proposals=json.loads(raw)
+                    if not isinstance(proposals,list):raise ValueError()
+                except Exception:return self.js(422,{"error":"Proposal format was invalid. Try again or add a topic manually."})
+                added=0
+                seen={n["topic"].strip().lower() for n in existing}
+                for p in proposals[:3]:
+                    if not isinstance(p,dict):continue
+                    topic=p.get("topic");rationale=p.get("rationale");priority=p.get("priority")
+                    if not isinstance(topic,str) or not 1<=len(topic.strip())<=300 or not isinstance(rationale,str) or len(rationale)>1500 or type(priority) is not int or priority not in (1,2,3) or topic.strip().lower() in seen:continue
+                    credit_rpc("kishin_queue_add",{"p_topic":topic.strip(),"p_rationale":rationale,"p_priority":priority,"p_origin":"ai"});seen.add(topic.strip().lower());added+=1
+                return self.js(200,{"added":added})
+            if a=="queue_action":
+                ident=d.get("id");action=d.get("decision");priority=d.get("priority")
+                if not uuid_ok(ident) or action not in ("approve","reject","priority","recover") or (action=="priority" and (type(priority) is not int or priority not in (1,2,3))):return self.js(400,{"error":"Invalid queue action"})
+                ok=credit_rpc("kishin_queue_action",{"p_id":ident,"p_action":action,"p_priority":priority})
+                return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Queue status changed or recovery not yet available"})
+            if a=="queue_run":
+                ident=d.get("id")
+                if not uuid_ok(ident):return self.js(400,{"error":"Invalid queue item"})
+                if moderation()["global"]:return self.js(403,{"error":"AI is paused"})
+                if len([t for t in calls if time.time()-t<86400])>=20:return self.js(429,{"error":"Private test usage limit reached"})
+                rows=persona_read("kishin_research_queue?id=eq."+ident+"&status=eq.approved&select=topic&limit=1")
+                if not rows or not credit_rpc("kishin_queue_action",{"p_id":ident,"p_action":"claim","p_priority":None}):return self.js(409,{"error":"Approve this item before running"})
+                try:
+                    topic=rows[0]["topic"];sources=research_sources(topic)
+                    if not sources:raise RuntimeError("No scholarly records found")
+                    analysis=generate([{"role":"user","content":"Research question: "+topic+"\nRetrieved records: "+json.dumps([dict(s,number=i+1) for i,s in enumerate(sources)],ensure_ascii=False)}],research=True)
+                    refs="Europe PMC records (abstracts/metadata only):\n"+"\n".join(str(i+1)+". "+s["title"]+" ("+s["year"]+") "+s["url"] for i,s in enumerate(sources))
+                    journal=credit_rpc("kishin_queue_finish",{"p_id":ident,"p_draft":analysis[:1800]+"\n\n"+refs[:2100],"p_source":"Europe PMC abstracts and metadata; verify sources before approving.","p_error":""})
+                    return self.js(200,{"journal_id":journal})
+                except Exception as e:
+                    try:credit_rpc("kishin_queue_finish",{"p_id":ident,"p_draft":"","p_source":"","p_error":"Research failed: "+type(e).__name__})
+                    except Exception:pass
+                    return self.js(503,{"error":"Research failed; check the queue and approve to retry. No paid fallback."})
+            if a=="network_list":
+                return self.js(200,{"notes":persona_read("kishin_identity_journal?status=eq.approved&select=id,topic,category&order=reviewed_at.desc&limit=200"),"links":persona_read("kishin_knowledge_links?select=*&order=created_at.desc&limit=300")})
+            if a=="network_add":
+                left=d.get("left");right=d.get("right");relation=d.get("relation");desc=d.get("description","")
+                if not uuid_ok(left) or not uuid_ok(right) or left==right or relation not in ("related","supports","contrasts","extends","question") or not isinstance(desc,str) or not 1<=len(desc.strip())<=1000:return self.js(400,{"error":"Choose two distinct notes and describe their relationship"})
+                ident=credit_rpc("kishin_link_add",{"p_left":left,"p_right":right,"p_relation":relation,"p_description":desc.strip(),"p_origin":"owner"})
+                return self.js(200,{"id":ident})
+            if a=="network_review":
+                ident=d.get("id");decision=d.get("decision")
+                if not uuid_ok(ident) or decision not in ("approved","rejected","retired"):return self.js(400,{"error":"Invalid relationship review"})
+                ok=credit_rpc("kishin_link_review",{"p_id":ident,"p_decision":decision})
+                return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Link or note status changed"})
+            if a=="network_suggest":
+                notes=persona_read("kishin_identity_journal?status=eq.approved&select=id,topic,approved_text&order=reviewed_at.desc&limit=100")
+                links=persona_read("kishin_knowledge_links?select=left_id,right_id,relation&limit=500")
+                known={(l["left_id"],l["right_id"],l["relation"]) for l in links}
+                pairs=[]
+                for i,n in enumerate(notes):
+                    for m in notes[i+1:]:
+                        pair=tuple(sorted((n["id"],m["id"])))
+                        if (*pair,"related") in known:continue
+                        shared=topic_words(n["topic"]) & topic_words(m["topic"])
+                        if not shared:continue
+                        pairs.append((len(shared),pair,shared))
+                added=0
+                for _,pair,shared in sorted(pairs,key=lambda p:p[0],reverse=True)[:5]:
+                    credit_rpc("kishin_link_add",{"p_left":pair[0],"p_right":pair[1],"p_relation":"related","p_description":"Shared topic keywords: "+", ".join(sorted(shared))[:750]+". Possible conceptual relationship; review the notes before approval.","p_origin":"suggested"});added+=1
+                return self.js(200,{"added":added})
             if a=="lab_list":
                 return self.js(200,{"tests":COGNITIVE_TESTS,"runs":persona_read("kishin_test_runs?select=*&order=created_at.desc&limit=100")})
             if a=="lab_run":
