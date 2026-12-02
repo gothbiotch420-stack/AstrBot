@@ -401,7 +401,7 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
-            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score","queue_list","queue_add","queue_propose","queue_action","queue_run","network_list","network_add","network_review","network_suggest","goals_list","goal_add","goal_status","goal_milestone","queue_next") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score","queue_list","queue_add","queue_propose","queue_action","queue_run","network_list","network_add","network_review","network_suggest","goals_list","goal_add","goal_status","goal_milestone","queue_next","adaptive_list","adaptive_analyze","adaptive_review") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
             if a=="queue_list":
                 return self.js(200,{"items":persona_read("kishin_research_queue?select=*&order=priority.asc,created_at.asc&limit=200")})
             if a=="queue_add":
@@ -446,6 +446,47 @@ class Preview(BaseHTTPRequestHandler):
                 if not uuid_ok(ident) or action not in ("approve","reject","priority","recover") or (action=="priority" and (type(priority) is not int or priority not in (1,2,3))):return self.js(400,{"error":"Invalid queue action"})
                 ok=credit_rpc("kishin_queue_action",{"p_id":ident,"p_action":action,"p_priority":priority})
                 return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Queue status changed or recovery not yet available"})
+            if a=="adaptive_list":
+                return self.js(200,{"actions":persona_read("kishin_adaptive_actions?select=*&order=priority.asc,created_at.desc&limit=200")})
+            if a=="adaptive_analyze":
+                snapshot=credit_rpc("kishin_goal_snapshot",{})
+                runs=persona_read("kishin_test_runs?select=id,test_key,category,score,owner_note,created_at,scored_at,persona_version&score=not.is.null&order=scored_at.desc,created_at.desc&limit=200")
+                proposals=[]
+                goals={g["metric"]:g for g in snapshot["goals"] if g["status"]=="active" and g["metric"]!="manual"}
+                if "cognitive" in goals:
+                    for test in COGNITIVE_TESTS:
+                        recent=[r for r in runs if r["test_key"]==test["key"]][:2]
+                        scores=[r["score"] for r in recent]
+                        if scores==[2,2]:continue
+                        latest=recent[0] if recent else {}
+                        priority=1 if scores and scores[0]<2 else 2
+                        need=2 if not scores or scores[0]<2 else 1
+                        note=(latest.get("owner_note") or "")[:800]
+                        proposals.append(("retest:"+test["key"],"retest","Retest "+test["category"],"Run and owner-score "+str(need)+" additional consecutive full-mark attempt(s) in Cognitive Lab. Review the most recent feedback before changing the personality or architecture. Latest owner feedback: "+(note or "None recorded."),{"test_key":test["key"],"baseline_scores":scores,"baseline_run_ids":[r["id"] for r in recent],"goal_id":goals["cognitive"]["id"]},priority))
+                    style=[r for r in runs if r["test_key"]=="personality-v1"][:2]
+                    feedback=" ".join((r.get("owner_note") or "") for r in style).lower()
+                    if any(w in feedback for w in ("repetit","variation","identical","vary","phrasing")):
+                        proposals.append(("style:variation","style","Improve conversational variation","Compare several unfamiliar casual prompts and repeated prompts. Review opening phrases, naturalness and groundedness. If repetitive, propose diverse approved examples or a bounded revision to style guidance. Preserve truthfulness and avoid fixed scripts.",{"baseline_run_ids":[r["id"] for r in style],"baseline_scores":[r["score"] for r in style],"feedback":feedback[:1500]},2))
+                    if all(len([r for r in runs if r["test_key"]==t["key"]][:2])==2 and all(r["score"]==2 for r in [r for r in runs if r["test_key"]==t["key"]][:2]) for t in COGNITIVE_TESTS):
+                        proposals.append(("architecture:generalization","architecture","Evaluate unfamiliar questions","The fixed tests have reached their reliability target. Design new questions with explicit scoring rubrics and test responses before supplying examples. Compare performance with the fixed tests; do not interpret success as proof of consciousness.",{"fixed_tests":len(COGNITIVE_TESTS),"goal_id":goals["cognitive"]["id"]},1))
+                if "disciplines" in goals:
+                    g=goals["disciplines"]
+                    approved={j["id"] for j in snapshot["approved_research"]}
+                    milestones=[m for m in snapshot["milestones"] if m["goal_id"]==g["id"] and m.get("journal_id") in approved]
+                    if len(milestones)<g["target"]:
+                        proposals.append(("research:breadth","research","Expand intellectual exploration","Review existing research topics and recorded disciplines. Use Research Queue to propose an unfamiliar academic discipline, approve and run the investigation, then verify its sources and record a distinct discipline milestone. Avoid counting another AI-development topic as a new discipline.",{"current":len(milestones),"target":g["target"],"disciplines":[m["label"] for m in milestones],"goal_id":g["id"]},1))
+                if "connections" in goals and snapshot["connections"]<goals["connections"]["target"]:
+                    proposals.append(("knowledge:integration","knowledge","Expand approved knowledge connections","Open Knowledge Network, suggest connections, and review both notes before approving a meaningful conceptual relationship. Add manual connections where the keyword suggestions miss relevant relationships.",{"current":snapshot["connections"],"target":goals["connections"]["target"],"goal_id":goals["connections"]["id"]},2))
+                added=0
+                for key,kind,title,recommendation,evidence,priority in sorted(proposals,key=lambda p:p[-1])[:12]:
+                    ident=credit_rpc("kishin_adaptive_add",{"p_key":key,"p_kind":kind,"p_title":title,"p_recommendation":recommendation,"p_evidence":evidence,"p_priority":priority})
+                    if ident:added+=1
+                return self.js(200,{"added":added,"considered":len(proposals)})
+            if a=="adaptive_review":
+                ident=d.get("id");decision=d.get("decision");outcome=d.get("outcome","")
+                if not uuid_ok(ident) or decision not in ("approved","rejected","evaluated") or not isinstance(outcome,str) or len(outcome)>3000 or (decision=="evaluated" and not outcome.strip()):return self.js(400,{"error":"Invalid action review or missing evaluation"})
+                ok=credit_rpc("kishin_adaptive_review",{"p_id":ident,"p_decision":decision,"p_outcome":outcome})
+                return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Action status changed; refresh"})
             if a=="goals_list":
                 return self.js(200,credit_rpc("kishin_goal_snapshot",{}))
             if a=="goal_add":
