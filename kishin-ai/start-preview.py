@@ -284,6 +284,28 @@ def linked_journal(rows,query,selected):
     except Exception:
         return selected
 
+def parse_benchmark_question(raw):
+    # Accept either a structured object or the simpler labeled text format.
+    decoder=json.JSONDecoder()
+    def valid(question,rubric):
+        return isinstance(question,str) and isinstance(rubric,str) and 1<=len(question.strip())<=2000 and 1<=len(rubric.strip())<=2000 and all(re.search(r"(?<!\d)"+str(i)+r"\s*(?:points?)?\s*[:.)—-]",rubric,re.I) for i in range(3))
+    for match in re.finditer(r"\{",raw):
+        try:
+            obj,_=decoder.raw_decode(raw[match.start():])
+            if isinstance(obj,dict) and valid(obj.get("prompt"),obj.get("rubric")):
+                return {"prompt":obj["prompt"].strip(),"rubric":obj["rubric"].strip()}
+        except ValueError:
+            continue
+    cleaned=re.sub(r"(?m)^\s*```[^\n]*$","",raw)
+    cleaned=cleaned.replace("**","").replace("__","")
+    pattern=r"(?ims)^\s*(?:question|prompt)\s*:\s*(.+?)\n\s*(?:rubric\s*:\s*\n)?\s*0\s*(?:points?)?\s*[:.)—-]\s*(.+?)\n\s*1\s*(?:points?)?\s*[:.)—-]\s*(.+?)\n\s*2\s*(?:points?)?\s*[:.)—-]\s*(.+?)\s*$"
+    m=re.search(pattern,cleaned)
+    if m:
+        question=m.group(1).strip()
+        rubric="\n".join(str(i)+": "+m.group(i+2).strip() for i in range(3))
+        if valid(question,rubric):return {"prompt":question,"rubric":rubric}
+    return None
+
 def parse_research_proposals(value):
     # Extract JSON even when a model adds fences or a brief preamble.
     # Salvage complete objects if a token limit cuts off the final array.
@@ -460,19 +482,19 @@ class Preview(BaseHTTPRequestHandler):
                     if len(calls)>=20 or (calls and now-calls[-1]<4):return self.js(429,{"error":"Private test usage limit reached"})
                     calls.append(now)
                     existing=persona_read("kishin_dynamic_benchmarks?select=prompt&category=eq."+category+"&order=created_at.desc&limit=20")
-                    instruction="Design ONE novel, safe, self-contained cognitive test for the selected category. Do not answer it. Return only a JSON object with prompt and rubric strings. Rubric must define 0, 1 and 2 points clearly. Avoid repeating existing questions or using personal data. Test reasoning, not claims of consciousness. Do not require current external facts or tools. For conversation, use an unfamiliar natural message and score style, relevance, groundedness and truthfulness."
-                    data={"category":category,"existing":[x["prompt"] for x in existing]+[t["prompt"] for t in COGNITIVE_TESTS]}
+                    instruction="Design ONE novel, safe, self-contained cognitive test for the selected category. Do not answer it. Keep the question under 80 words and the rubric under 90 words. Return exactly four plain-text lines labeled QUESTION:, 0:, 1:, 2:. Each score must specify observable criteria. Avoid existing questions and personal data. Test reasoning, not claims of consciousness. Do not require external facts or tools. For conversation, use a natural unfamiliar message and assess style, relevance, groundedness and truthfulness. For metacognition, assess error detection, confidence calibration and actual versus proposed capabilities. No markdown, preamble or commentary."
+                    data={"category":category,"existing":[x["prompt"][:300] for x in existing[:10]]+[t["prompt"] for t in COGNITIVE_TESTS]}
                     try:
-                        raw,finish=model_completion(instruction,[{"role":"user","content":json.dumps(data)}],500,0.7)
-                        decoder=json.JSONDecoder()
                         result=None
-                        for m in re.finditer(r"\{",raw):
-                            try:
-                                candidate,_=decoder.raw_decode(raw[m.start():])
-                                if isinstance(candidate,dict) and isinstance(candidate.get("prompt"),str) and isinstance(candidate.get("rubric"),str):
-                                    result=candidate;break
-                            except ValueError:continue
-                        if not result:return self.js(422,{"error":"Generator returned an invalid question; try again or add one manually"})
+                        for attempt in range(2):
+                            if attempt:
+                                if len(calls)>=20:break
+                                calls.append(time.time())
+                            raw,finish=model_completion(instruction,[{"role":"user","content":json.dumps(data)}],600,0.55 if not attempt else 0.2)
+                            result=parse_benchmark_question(raw)
+                            if result and finish not in ("length","max_tokens"):break
+                            result=None
+                        if not result:return self.js(422,{"error":"No complete question and scoring rubric returned after validation. Try a custom benchmark or retry later."})
                         question=result["prompt"];rubric=result["rubric"];origin="generated"
                     except Exception:return self.js(503,{"error":"Benchmark generation failed; no paid fallback"})
                 else:
