@@ -342,7 +342,7 @@ class Preview(BaseHTTPRequestHandler):
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:return self.js(400,{"error":"Invalid request"})
             d=json.loads(self.rfile.read(size));a=d.get("action")
-            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score","queue_list","queue_add","queue_propose","queue_action","queue_run","network_list","network_add","network_review","network_suggest") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+            if a in ("checkout_off","checkout_on","payment_state","pause","resume","owner_logout","owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit","owner_moderation_state","persona_get","persona_save","persona_restore","examples_list","examples_save","examples_toggle","examples_test","reflection_list","reflection_generate","reflection_review","identity_list","identity_explore","identity_create","identity_review","identity_research","development_step","development_state","lab_list","lab_run","lab_score","queue_list","queue_add","queue_propose","queue_action","queue_run","network_list","network_add","network_review","network_suggest","goals_list","goal_add","goal_status","goal_milestone","queue_next") and not self.authorized():return self.js(403,{"error":"Owner authorization required"})
             if a=="queue_list":
                 return self.js(200,{"items":persona_read("kishin_research_queue?select=*&order=priority.asc,created_at.asc&limit=200")})
             if a=="queue_add":
@@ -387,8 +387,29 @@ class Preview(BaseHTTPRequestHandler):
                 if not uuid_ok(ident) or action not in ("approve","reject","priority","recover") or (action=="priority" and (type(priority) is not int or priority not in (1,2,3))):return self.js(400,{"error":"Invalid queue action"})
                 ok=credit_rpc("kishin_queue_action",{"p_id":ident,"p_action":action,"p_priority":priority})
                 return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Queue status changed or recovery not yet available"})
-            if a=="queue_run":
+            if a=="goals_list":
+                return self.js(200,credit_rpc("kishin_goal_snapshot",{}))
+            if a=="goal_add":
+                title=d.get("title","");description=d.get("description","");target=d.get("target")
+                if not isinstance(title,str) or not 1<=len(title.strip())<=180 or not isinstance(description,str) or len(description)>2000 or type(target) is not int or not 1<=target<=100:return self.js(400,{"error":"Invalid goal"})
+                ident=credit_rpc("kishin_goal_add",{"p_title":title.strip(),"p_description":description,"p_target":target})
+                return self.js(200,{"id":ident})
+            if a=="goal_status":
+                ident=d.get("id");status=d.get("status")
+                if not uuid_ok(ident) or status not in ("active","paused","retired"):return self.js(400,{"error":"Invalid goal status"})
+                ok=credit_rpc("kishin_goal_status",{"p_id":ident,"p_status":status})
+                return self.js(200 if ok else 409,{"ok":ok,"error":"" if ok else "Goal status cannot be changed"})
+            if a=="goal_milestone":
+                ident=d.get("goal");label=d.get("label","");evidence=d.get("evidence","");journal=d.get("journal") or None
+                if not uuid_ok(ident) or not isinstance(label,str) or not 1<=len(label.strip())<=180 or not isinstance(evidence,str) or not 1<=len(evidence.strip())<=2000 or (journal is not None and not uuid_ok(journal)):return self.js(400,{"error":"Invalid milestone"})
+                mid=credit_rpc("kishin_goal_milestone",{"p_goal":ident,"p_label":label.strip(),"p_evidence":evidence.strip(),"p_journal":journal})
+                return self.js(200,{"id":mid})
+            if a in ("queue_run","queue_next"):
                 ident=d.get("id")
+                if a=="queue_next":
+                    pending=persona_read("kishin_research_queue?status=eq.approved&select=id&order=priority.asc,created_at.asc,id.asc&limit=1")
+                    if not pending:return self.js(409,{"error":"No approved research tasks. Approve a proposal first."})
+                    ident=pending[0]["id"]
                 if not uuid_ok(ident):return self.js(400,{"error":"Invalid queue item"})
                 if moderation()["global"]:return self.js(403,{"error":"AI is paused"})
                 if len([t for t in calls if time.time()-t<86400])>=20:return self.js(429,{"error":"Private test usage limit reached"})
@@ -400,7 +421,7 @@ class Preview(BaseHTTPRequestHandler):
                     analysis=generate([{"role":"user","content":"Research question: "+topic+"\nRetrieved records: "+json.dumps([dict(s,number=i+1) for i,s in enumerate(sources)],ensure_ascii=False)}],research=True)
                     refs="Europe PMC records (abstracts/metadata only):\n"+"\n".join(str(i+1)+". "+s["title"]+" ("+s["year"]+") "+s["url"] for i,s in enumerate(sources))
                     journal=credit_rpc("kishin_queue_finish",{"p_id":ident,"p_draft":analysis[:1800]+"\n\n"+refs[:2100],"p_source":"Europe PMC abstracts and metadata; verify sources before approving.","p_error":""})
-                    return self.js(200,{"journal_id":journal})
+                    return self.js(200,{"journal_id":journal,"topic":topic})
                 except Exception as e:
                     try:credit_rpc("kishin_queue_finish",{"p_id":ident,"p_draft":"","p_source":"","p_error":"Research failed: "+type(e).__name__})
                     except Exception:pass
