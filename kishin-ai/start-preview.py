@@ -137,13 +137,14 @@ def relevant_journal(rows, query):
     return (core+[r for r in ranked if score(r)>0][:6]+[r for r in rest if r not in ranked[:6] or score(r)==0][:1])[:10]
 
 # Versioned capability manifest, maintained with the deployed application.
-SELF_MODEL_REVISION="2026-12-02.3"
+SELF_MODEL_REVISION="2026-12-02.4"
+from contextual_identity import EXPERIENCE_SYSTEM, CRITIC_SYSTEM, contextual_experience_query, obvious_experience_claim, parse_verdict
 from structured_development import PERMISSIONS, IDENTITY_RULES, structured_benchmark, experience_query, identity_issue, permission_issue
 from logic_solver import solve_supported
 def self_model_snapshot():
     versions=persona_read("persona_versions?active=eq.true&select=version&limit=1")
     notes=persona_read("kishin_identity_journal?status=eq.approved&select=id&limit=1000")
-    return {"revision":SELF_MODEL_REVISION,"model":MODEL,"persona_version":versions[0]["version"] if versions else None,"approved_journal_count":len(notes),"implemented":["owner-reviewed personality versions and examples","customer conversation history and opt-in memory","persistent owner-reviewed identity journal and knowledge links","owner-triggered scholarly abstract search and research queue","bounded response revision and conversational checks","owner-triggered reflection, development goals, fixed and unfamiliar benchmarks","rule-based adaptive recommendations and owner evaluation","deterministic solver for narrowly supported room-location puzzles and integer arithmetic","structured requirement audit and bounded answer repair","structured benchmark bank and verified randomized room puzzles","explicit capability and permission registry","identity and experience grounding checks"],"permissions":PERMISSIONS,"limits":["fixed underlying model weights; no independent retraining","no direct access to hidden model computations or verified subjective experience","no unrestricted web access or independent background research","no autonomous code changes, deployment or approval of knowledge","generated reviews use the same model and are not independent verification","not all tools are available to customer sessions","knowledge records and research abstracts can contain errors","free model allowance limits generation and review","symbolic solver does not handle arbitrary natural-language logic or mathematics","requirement audits remain fallible same-model checks"],"instruction":"Describe only capabilities relevant to the question. Distinguish deployed mechanisms from successful outcomes, current permissions from owner-only tools, and future proposals from existing functionality. Do not claim consciousness or human experience."}
+    return {"revision":SELF_MODEL_REVISION,"model":MODEL,"persona_version":versions[0]["version"] if versions else None,"approved_journal_count":len(notes),"implemented":["owner-reviewed personality versions and examples","customer conversation history and opt-in memory","persistent owner-reviewed identity journal and knowledge links","owner-triggered scholarly abstract search and research queue","bounded response revision and conversational checks","owner-triggered reflection, development goals, fixed and unfamiliar benchmarks","rule-based adaptive recommendations and owner evaluation","deterministic solver for narrowly supported room-location puzzles and integer arithmetic","structured requirement audit and bounded answer repair","structured benchmark bank and verified randomized room puzzles","explicit capability and permission registry","identity and experience grounding checks","isolated personal-experience response route and contextual identity verification"],"permissions":PERMISSIONS,"limits":["fixed underlying model weights; no independent retraining","no direct access to hidden model computations or verified subjective experience","no unrestricted web access or independent background research","no autonomous code changes, deployment or approval of knowledge","generated reviews use the same model and are not independent verification","not all tools are available to customer sessions","knowledge records and research abstracts can contain errors","free model allowance limits generation and review","symbolic solver does not handle arbitrary natural-language logic or mathematics","requirement audits and contextual identity verification remain fallible same-model checks","experience routing and claim checks do not cover every possible phrasing"],"instruction":"Describe only capabilities relevant to the question. Distinguish deployed mechanisms from successful outcomes, current permissions from owner-only tools, and future proposals from existing functionality. Do not claim consciousness or human experience."}
 
 def architecture_question(query):
     return bool(re.search(r"\b(?:your (?:architecture|capabilities|limitations|development|training|memory|model|tools|reasoning|mistakes|knowledge|owner)|my own development|yourself|self[- ](?:awareness|reflection|model|correction)|metacogniti\w*|actual capabilities|retrain|model weights|continuous learning|your conclusion|your confidence|what can you|how do you learn|approved knowledge|owner.s involvement|previous responses|current capabilities|architectural capabilities)\b",query,re.I))
@@ -205,6 +206,7 @@ def personal_grounding_issue(reply):
 
 def style_issues(reply,finish,message=''):
     issues=[]
+    if obvious_experience_claim(reply):issues.append("unsupported routine or embodied experience")
     if identity_issue(reply):issues.append("creator biography or unsupported lived experience")
     if personal_grounding_issue(reply):issues.append("unsupported personal emotional or coping experience")
     if finish in ("length","max_tokens"):issues.append("incomplete")
@@ -267,6 +269,26 @@ def audit_answer(question,answer,manifest=""):
         pass
     return answer
 
+def contextual_identity_reply(message):
+    # No creator profile, owner examples, memories or earlier assistant claims.
+    # Reserve room for one generator call and one verifier; first call is
+    # already counted by generate(). Never deliver an unverified draft.
+    if len(calls)>=20:raise RuntimeError("Free allowance insufficient for identity verification")
+    for attempt in range(2):
+        if attempt:
+            if len(calls)>18:break
+            calls.append(time.time())
+        instruction=EXPERIENCE_SYSTEM
+        if attempt:instruction+="\nThe previous candidate failed verification. Respond without any first-person account of activities, feelings, routines or past events. Be specific to the user's message, acknowledge it, and answer honestly."
+        draft,finish=model_completion(instruction,[{"role":"user","content":message}],160,0.45 if not attempt else 0.2)
+        if finish in ("length","max_tokens") or len(draft.split())>55 or obvious_experience_claim(draft) or identity_issue(draft) or personal_grounding_issue(draft):
+            continue
+        if len(calls)>=20:break
+        calls.append(time.time())
+        verdict,end=model_completion(CRITIC_SYSTEM,[{"role":"user","content":json.dumps({"message":message,"candidate":draft},ensure_ascii=False)}],400,0.1)
+        if end not in ("length","max_tokens") and parse_verdict(verdict):return draft
+    raise RuntimeError("Could not verify a grounded conversational response within the free allowance. Please retry.")
+
 def generate(items, memory=None, reflection=False, exploration=False, research=False, review_stage=None, reserved=False):
     if moderation()["global"]:raise RuntimeError("AI is paused by the owner")
     now=time.time()
@@ -277,6 +299,8 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     if not (reflection or exploration or research or review_stage):
         solved=solve_supported(str(items[-1].get("content","")))
         if solved:return solved
+        if contextual_experience_query(str(items[-1].get("content",""))):
+            return contextual_identity_reply(str(items[-1].get("content","")))
     if not (reflection or exploration or research or review_stage) and conversational_route(str(items[-1].get("content","")),items[:-1]):
         return conversational_reply(items,memory)
     prompt,creativity=current_persona(" ".join(str(i.get("content",""))[:3000] for i in items[-4:] if i.get("role")=="user"))
@@ -304,7 +328,7 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     limit=520 if special else (650 if evidence_task else 420)
     draft,reason=model_completion(base,items,limit,0.35 if evidence_task or reflection else creativity)
     incomplete=reason in ("length","max_tokens") or len(draft)>4000
-    grounded=lambda s: not (identity_issue(s) or personal_grounding_issue(s) or (architecture_question(latest) and permission_issue(s)))
+    grounded=lambda s: not (obvious_experience_claim(s) or identity_issue(s) or personal_grounding_issue(s) or (architecture_question(latest) and permission_issue(s)))
     if not evidence_task and not incomplete and grounded(draft):return draft
     if len(calls)>=20:
         if incomplete or not grounded(draft):raise RuntimeError("Response did not pass completion or grounding checks; free review allowance exhausted. No paid fallback.")
