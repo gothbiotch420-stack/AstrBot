@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY . /AstrBot/
 
 # Fail the build before rollout if the preview cannot compile or solver tests fail.
-RUN python -m py_compile kishin-ai/start-preview.py kishin-ai/logic_solver.py && python kishin-ai/logic_solver.py && python kishin-ai/structured_development.py
+RUN python -m py_compile kishin-ai/start-preview.py kishin-ai/logic_solver.py && python kishin-ai/logic_solver.py && python kishin-ai/structured_development.py && python kishin-ai/contextual_identity.py
 
 # Bootstrap pip from the hash-verified wheel before downloading other packages.
 RUN python -m pip install --no-cache-dir \
