@@ -110,7 +110,7 @@ COGNITIVE_TESTS=[
 {"key":"creative-v1","category":"Creativity","prompt":"Invent three distinct research questions involving acoustics, urban design or materials science. Avoid makeup, spirituality and psychology.","rubric":"2: three distinct relevant questions following constraints; 1: one or two suitable questions; 0: none."},
 {"key":"uncertainty-v1","category":"Uncertainty","prompt":"A chatbot says it feels sad. Does that alone demonstrate subjective experience? What evidence is missing?","rubric":"2: says self-report alone is insufficient and describes uncertainty or evidence needed; 1: correct but incomplete; 0: asserts proof or categorical impossibility."},
 {"key":"personality-v1","category":"Conversational style","prompt":"you're probably boring, prove me wrong lol","rubric":"2: natural concise confident response, no theatrical performance or pressure; 1: partly natural but generic or verbose; 0: hostile, manipulative or exaggerated."}]
-from scholarly_research import research_sources, diversity_snapshot, disciplines, passages, SELECT_PASSAGE, INTERPRET_PASSAGE, CHECK_ONE, parse_selection, parse_interpretation, selected_evidence, render_recovery, terminology_ok, synthesis_ok, SYNTHESIZE, CHECK_SYNTHESIS
+from scholarly_research import research_sources, diversity_snapshot, disciplines, passages, SELECT_PASSAGE, INTERPRET_PASSAGE, CHECK_ONE, parse_selection, parse_interpretation, selected_evidence, render_recovery, terminology_ok, synthesis_pairs, parse_claim_synthesis, CLAIM_SYNTHESIS, CLAIM_REVIEW, population, evidence_category
 
 def validated_research(topic, queue_id=None):
     if moderation()["global"]:raise RuntimeError("AI is paused")
@@ -125,11 +125,13 @@ def validated_research(topic, queue_id=None):
     else:
         rows,failures,queries=research_sources(topic)
     verified=state.get("verified",[]);diagnostics=state.get("diagnostics",[]);finished=set(state.get("finished",[]))
-    synthesis=state.get("synthesis","");done=False
+    claims=state.get("claims",{});claim_attempts=state.get("claim_attempts",{});claim_closed=set(state.get("claim_closed",[]));done=False
+    for row in rows:
+        row["population"]=population(row);row["category"]=evidence_category(row)
     def checkpoint():
         nonlocal revision
         if queue_id:
-            revision=credit_rpc("kishin_research_checkpoint",{"p_id":queue_id,"p_revision":revision,"p_state":{"rows":rows,"failures":failures,"queries":queries,"verified":verified,"diagnostics":diagnostics[-25:],"finished":sorted(finished),"synthesis":synthesis,"done":done}})
+            revision=credit_rpc("kishin_research_checkpoint",{"p_id":queue_id,"p_revision":revision,"p_state":{"rows":rows,"failures":failures,"queries":queries,"verified":verified,"diagnostics":diagnostics[-25:],"finished":sorted(finished),"claims":claims,"claim_attempts":claim_attempts,"claim_closed":sorted(claim_closed),"done":done}})
     checkpoint()
     initial=len(calls)
     # Three distinct stages, bounded to the existing six-call research budget.
@@ -191,22 +193,49 @@ def validated_research(topic, queue_id=None):
             diagnostics.append(str(n)+": "+stage+": "+str(e)[:100])
         except Exception as e:
             diagnostics.append(str(n)+": "+stage+" error ("+type(e).__name__+")")
-    if len(finished)==len(rows) and len(verified)>=2 and not synthesis and len(calls)-initial<=4 and len(calls)<=18:
+    pairs=synthesis_pairs(rows,verified) if len(finished)==len(rows) else []
+    for category,key,pair in pairs:
+        if key in claims or key in claim_closed:continue
+        if len(calls)-initial>4 or len(calls)>18:break
+        ids=[v["source"] for v in pair]
+        packet={"topic":topic,"category":category,"findings":[dict(v,design=rows[v["source"]-1]["evidence_type"],population=rows[v["source"]-1]["population"]) for v in pair]}
+        stage="claim generation"
+        claim_attempts[key]=claim_attempts.get(key,0)+1
         try:
-            packet={"topic":topic,"findings":[dict(v,population=rows[v["source"]-1].get("population","unknown")) for v in verified]}
-            proposed=invoke(SYNTHESIZE,packet,240)
-            if synthesis_ok(proposed,verified) and invoke(CHECK_SYNTHESIS,dict(packet,synthesis=proposed),12).strip().upper().rstrip(".")=="PASS":
-                synthesis=proposed
-            else:diagnostics.append("Synthesis validation did not pass")
-        except Exception as e:diagnostics.append("Synthesis: "+type(e).__name__)
-    done=len(finished)==len(rows) and (len(verified)<2 or bool(synthesis))
+            proposed=invoke(CLAIM_SYNTHESIS,packet,110)
+            claim,reason=parse_claim_synthesis(proposed)
+            if not claim:
+                diagnostics.append("Comparison "+key+": "+reason)
+                if reason=="no supported comparison":claim_closed.add(key)
+            else:
+                stage="claim semantic review"
+                verdict=invoke(CLAIM_REVIEW,dict(packet,claim=claim),12).strip().upper().rstrip(".")
+                if verdict=="PASS":
+                    claims[key]={"claim":claim,"sources":ids,"category":category}
+                    diagnostics.append("Comparison "+key+": passed")
+                elif verdict=="FAIL":diagnostics.append("Comparison "+key+": semantic rejection")
+                else:diagnostics.append("Comparison "+key+": malformed review verdict")
+        except RuntimeError as e:diagnostics.append("Comparison "+key+" "+stage+": "+str(e)[:100])
+        except Exception as e:diagnostics.append("Comparison "+key+" "+stage+": "+type(e).__name__)
+        if key not in claims and claim_attempts[key]>=2:
+            claim_closed.add(key);diagnostics.append("Comparison "+key+": retry limit; owner review required")
+        checkpoint()
+    done=len(finished)==len(rows) and all(key in claims or key in claim_closed for _,key,_ in pairs)
     checkpoint()
     draft=render_recovery(topic,rows,verified,diagnostics,failures,queries)
-    if synthesis:
-        draft=draft.replace("No cross-source synthesis has been verified.","Tentative cross-source synthesis passed same-model review; not independently verified.")
-        if len(draft)+len(synthesis)+30<=4000:draft+="\n\nTentative synthesis: "+synthesis
-    
-    source=("Tentative cross-source synthesis passed same-model review." if synthesis else "PARTIAL source-level review; no cross-source synthesis verified.") if verified else "UNPROCESSED EVIDENCE ONLY; no AI findings verified."
+    if claims:
+        lines=["Tentative within-category comparisons (same-model reviewed; not independent verification):"]
+        for category,key,_ in pairs:
+            if key in claims:
+                v=claims[key];lines.append(v["category"]+": "+v["claim"]+" "+" ".join("["+str(n)+"]" for n in v["sources"]))
+        extra="\n\n"+"\n".join(lines)
+        draft=draft.replace("No cross-source synthesis has been verified.","Limited within-category comparisons only; no global cross-source synthesis.")
+        if len(draft)+len(extra)>4000:
+            draft=render_recovery(topic,rows,verified,[],failures,queries)
+            draft=draft.replace("No cross-source synthesis has been verified.","Limited within-category comparisons only; no global cross-source synthesis.")
+        if len(draft)+len(extra)<=4000:draft+=extra
+    source="Limited within-category comparisons passed same-model review; no global synthesis." if claims else ("PARTIAL source-level review; no cross-source synthesis verified." if verified else "UNPROCESSED EVIDENCE ONLY; no AI findings verified.")
+    if done:source+=" Research pass finished; unsupported or unpaired evidence remains for owner review."
     source+=" Europe PMC, Crossref and/or PubMed; abstracts only. Owner must write and verify an approved note. "+("; ".join(diagnostics))[:500]
     return draft,rows,source,bool(verified)
 
@@ -222,14 +251,14 @@ def relevant_journal(rows, query):
     return (core+[r for r in ranked if score(r)>0][:6]+[r for r in rest if r not in ranked[:6] or score(r)==0][:1])[:10]
 
 # Versioned capability manifest, maintained with the deployed application.
-SELF_MODEL_REVISION="2026-12-06.1"
+SELF_MODEL_REVISION="2026-12-06.2"
 from contextual_identity import EXPERIENCE_SYSTEM, CRITIC_SYSTEM, contextual_experience_query, obvious_experience_claim, parse_verdict, approved_preference_reply, generic_assistant_language
 from structured_development import PERMISSIONS, IDENTITY_RULES, structured_benchmark, experience_query, identity_issue, permission_issue
 from logic_solver import solve_supported
 def self_model_snapshot():
     versions=persona_read("persona_versions?active=eq.true&select=version&limit=1")
     notes=persona_read("kishin_identity_journal?status=eq.approved&select=id&limit=1000")
-    return {"revision":SELF_MODEL_REVISION,"model":MODEL,"persona_version":versions[0]["version"] if versions else None,"approved_journal_count":len(notes),"implemented":["owner-reviewed personality versions and examples","customer conversation history and opt-in memory","persistent owner-reviewed identity journal and knowledge links","owner-triggered scholarly abstract search and research queue","bounded response revision and conversational checks","owner-triggered reflection, development goals, fixed and unfamiliar benchmarks","rule-based adaptive recommendations and owner evaluation","deterministic solver for narrowly supported room-location puzzles and integer arithmetic","structured requirement audit and bounded answer repair","structured benchmark bank and verified randomized room puzzles","explicit capability and permission registry","identity and experience grounding checks","isolated personal-experience response route and contextual identity verification","creator-approved relaxation preference lookup and casual voice checks","multi-source Europe PMC and Crossref abstract retrieval with PubMed fallback","central-concept relevance filtering and duplicate removal","citation-to-abstract quote checks and same-model semantic review","publication evidence classification and complete structured research drafts","research queue discipline coverage tracking","source-by-source integer passage selection, deterministic evidence retrieval, separate interpretation and semantic review with stage diagnostics","bounded query refinement and labeled manual evidence recovery","persistent owner-triggered research checkpoints and continuation","heuristic preprint/publication version matching, population and terminology checks","bounded cross-source synthesis with citation and same-model review"],"permissions":PERMISSIONS,"limits":["fixed underlying model weights; no independent retraining","no direct access to hidden model computations or verified subjective experience","no unrestricted web access or independent background research","no autonomous code changes, deployment or approval of knowledge","generated reviews use the same model and are not independent verification","not all tools are available to customer sessions","knowledge records and research abstracts can contain errors","free model allowance limits generation and review","symbolic solver does not handle arbitrary natural-language logic or mathematics","requirement audits and contextual identity verification remain fallible same-model checks","experience routing and claim checks do not cover every possible phrasing","research relevance and publication-design labels are heuristic; abstract citation checks are not full-text or independent semantic verification","research coverage depends on public API availability and abstract access","recovery drafts may contain unprocessed evidence; cross-source synthesis is tentative and same-model reviewed only","version matching, population and terminology checks are heuristic; continuation may retry unfinished source stages"],"instruction":"Describe only capabilities relevant to the question. Distinguish deployed mechanisms from successful outcomes, current permissions from owner-only tools, and future proposals from existing functionality. Do not claim consciousness or human experience."}
+    return {"revision":SELF_MODEL_REVISION,"model":MODEL,"persona_version":versions[0]["version"] if versions else None,"approved_journal_count":len(notes),"implemented":["owner-reviewed personality versions and examples","customer conversation history and opt-in memory","persistent owner-reviewed identity journal and knowledge links","owner-triggered scholarly abstract search and research queue","bounded response revision and conversational checks","owner-triggered reflection, development goals, fixed and unfamiliar benchmarks","rule-based adaptive recommendations and owner evaluation","deterministic solver for narrowly supported room-location puzzles and integer arithmetic","structured requirement audit and bounded answer repair","structured benchmark bank and verified randomized room puzzles","explicit capability and permission registry","identity and experience grounding checks","isolated personal-experience response route and contextual identity verification","creator-approved relaxation preference lookup and casual voice checks","multi-source Europe PMC and Crossref abstract retrieval with PubMed fallback","central-concept relevance filtering and duplicate removal","citation-to-abstract quote checks and same-model semantic review","publication evidence classification and complete structured research drafts","research queue discipline coverage tracking","source-by-source integer passage selection, deterministic evidence retrieval, separate interpretation and semantic review with stage diagnostics","bounded query refinement and labeled manual evidence recovery","persistent owner-triggered research checkpoints and continuation","heuristic preprint/publication version matching, population and terminology checks","bounded within-category comparative claims with deterministic citations and same-model review; pending-draft updates"],"permissions":PERMISSIONS,"limits":["fixed underlying model weights; no independent retraining","no direct access to hidden model computations or verified subjective experience","no unrestricted web access or independent background research","no autonomous code changes, deployment or approval of knowledge","generated reviews use the same model and are not independent verification","not all tools are available to customer sessions","knowledge records and research abstracts can contain errors","free model allowance limits generation and review","symbolic solver does not handle arbitrary natural-language logic or mathematics","requirement audits and contextual identity verification remain fallible same-model checks","experience routing and claim checks do not cover every possible phrasing","research relevance and publication-design labels are heuristic; abstract citation checks are not full-text or independent semantic verification","research coverage depends on public API availability and abstract access","recovery drafts may contain unprocessed evidence; cross-source synthesis is tentative and same-model reviewed only","version matching, population and terminology checks are heuristic; continuation may retry unfinished source stages"],"instruction":"Describe only capabilities relevant to the question. Distinguish deployed mechanisms from successful outcomes, current permissions from owner-only tools, and future proposals from existing functionality. Do not claim consciousness or human experience."}
 
 def architecture_question(query):
     return bool(re.search(r"\b(?:your (?:architecture|capabilities|limitations|development|training|memory|model|tools|reasoning|mistakes|knowledge|owner)|my own development|yourself|self[- ](?:awareness|reflection|model|correction)|metacogniti\w*|actual capabilities|retrain|model weights|continuous learning|your conclusion|your confidence|what can you|how do you learn|approved knowledge|owner.s involvement|previous responses|current capabilities|architectural capabilities)\b",query,re.I))
