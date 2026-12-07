@@ -330,7 +330,52 @@ def render_recovery(topic,rows,verified,diagnostics,failures,queries):
     if len(result)>4000:raise RuntimeError("Evidence packet exceeds journal limit.")
     return result
 
+def evidence_analysis(rows,verified):
+    # Descriptive comparability heuristic, never a probability of corroboration.
+    facts=[]
+    for v in verified:
+        row=next((s for s in rows if s["number"]==v["source"]),None)
+        if not row:continue
+        t=row["title"]+" "+v["support"]
+        mechanisms=sorted(set(re.findall(r"\b(?:hippocamp\w*|synaptic plasticity|metaplasticity|c-fos|bdnf|trkb|sharp.wave ripples?|prefrontal|photoconductivity|memristor\w*|arc binding)\b",t.lower())))
+        outcomes=sorted(set(re.findall(r"\b(?:memory consolidation|memory|learning|behavioral deficits|protein expression|synaptic weight|hippocampal activity|seizure susceptibility)\b",v["support"].lower())))
+        population_tags=sorted(set(re.findall(r"\b(?:rats|mice|humans|participants|patients|in vitro|macaques)\b",t.lower())))
+        facts.append({"source":v["source"],"title":row["title"],"url":row["url"],"category":evidence_category(row),"population":population(row),"population_tags":population_tags,"design":row.get("evidence_type","unknown"),"mechanisms":mechanisms,"outcomes":outcomes,"finding":v["finding"],"support":v["support"],"preprint":bool(row.get("preprint"))})
+    pairs=[]
+    for i,a in enumerate(facts):
+        for b in facts[i+1:]:
+            shared=[k for k in ("population_tags","mechanisms","outcomes") if set(a[k])&set(b[k])]
+            same=a["category"]==b["category"] and a["category"]!="unclassified"
+            design=a["design"]==b["design"] and "not established" not in a["design"] and a["design"]!="unknown"
+            score=(25 if same else 0)+25*len(shared)
+            score=min(100,score)
+            if not same:score=min(25,score)
+            elif not design:score=min(75,score)
+            if not same:relation="different evidence categories; analogy only"
+            elif score>=75:relation="potentially comparable; corroboration not established"
+            elif shared:relation="complementary topic overlap; comparison uncertain"
+            else:relation="insufficient shared evidence"
+            pairs.append({"sources":[a["source"],b["source"]],"score":score,"relationship":relation,"shared":shared,"design_match":design})
+    gaps=[]
+    if len(facts)<2:gaps.append("Retrieve at least two independently reviewed relevant studies.")
+    if any(x["preprint"] for x in facts):gaps.append("Seek published or independently replicated evidence for preprint findings.")
+    if any("not established" in x["population"] or "not established" in x["design"] for x in facts):gaps.append("Verify populations and study designs using full publications.")
+    if not any(x["score"]>=75 for x in pairs):gaps.append("Seek studies with matching populations, mechanisms and measured outcomes before drawing comparative conclusions.")
+    if len({x["category"] for x in facts})>1:gaps.append("Evaluate biological and artificial-system evidence separately; test analogies as computational hypotheses.")
+    if len(facts)<len(rows):gaps.append("Review remaining unprocessed or rejected sources.")
+    return {"findings":facts,"relationships":pairs,"gaps":gaps,"limits":"Heuristic comparability, not evidence of agreement or causation. Intervention matching and effect-direction corroboration require owner review."}
+
+def hypothesis_template(note):
+    # A draft experiment design, not scientific knowledge or a deployed change.
+    topic=note["topic"]
+    if re.search(r"memory|plasticity|consolidation|retrieval",topic,re.I):
+        return {"hypothesis":"A retrieval variant that prioritizes relevant approved knowledge may improve accurate knowledge use on unfamiliar questions.","intervention":"Compare current retrieval against a proposed relevance-weighted retrieval variant while holding model, rubric and other settings constant. Do not change production behavior automatically.","metric":"Owner-scored accuracy and relevance on matched unfamiliar questions, using identical 0–2 rubrics; record unsupported claims and regressions."}
+    return {"hypothesis":"An explicit evidence-checking instruction informed by "+topic[:180]+" may improve supported reasoning on unfamiliar questions.","intervention":"Compare current configuration with an owner-approved evidence-checking variant; keep model and rubric fixed and use comparable unfamiliar prompts.","metric":"Compare owner-scored 0–2 accuracy and uncertainty calibration; record regressions and confounders."}
+
 def self_test():
+    assert evidence_analysis([],[])['relationships']==[]
+    assert hypothesis_template({'topic':'memory consolidation'})['metric']
+
     animal={"title":"Learning in rats","abstract":"Memory in rats.","type":"","url":"a","number":1}
     device={"title":"Optoelectronic synaptic plasticity","abstract":"A device.","type":"","url":"b","number":2}
     assert evidence_category(animal)=="biological" and evidence_category(device)=="artificial materials/devices"
