@@ -251,14 +251,15 @@ def relevant_journal(rows, query):
     return (core+[r for r in ranked if score(r)>0][:6]+[r for r in rest if r not in ranked[:6] or score(r)==0][:1])[:10]
 
 # Versioned capability manifest, maintained with the deployed application.
-SELF_MODEL_REVISION="2026-12-07.2"
+SELF_MODEL_REVISION="2026-12-07.3"
+AB_COMPATIBLE_REVISIONS=("2026-12-07.2","2026-12-07.3")
 from contextual_identity import EXPERIENCE_SYSTEM, CRITIC_SYSTEM, contextual_experience_query, obvious_experience_claim, parse_verdict, approved_preference_reply, generic_assistant_language
 from structured_development import PERMISSIONS, IDENTITY_RULES, structured_benchmark, experience_query, identity_issue, permission_issue
 from logic_solver import solve_supported
 def self_model_snapshot():
     versions=persona_read("persona_versions?active=eq.true&select=version&limit=1")
     notes=persona_read("kishin_identity_journal?status=eq.approved&select=id&limit=1000")
-    return {"revision":SELF_MODEL_REVISION,"model":MODEL,"persona_version":versions[0]["version"] if versions else None,"approved_journal_count":len(notes),"implemented":["owner-reviewed personality versions and examples","customer conversation history and opt-in memory","persistent owner-reviewed identity journal and knowledge links","owner-triggered scholarly abstract search and research queue","bounded response revision and conversational checks","owner-triggered reflection, development goals, fixed and unfamiliar benchmarks","rule-based adaptive recommendations and owner evaluation","deterministic solver for narrowly supported room-location puzzles and integer arithmetic","structured requirement audit and bounded answer repair","structured benchmark bank and verified randomized room puzzles","explicit capability and permission registry","identity and experience grounding checks","isolated personal-experience response route and contextual identity verification","creator-approved relaxation preference lookup and casual voice checks","multi-source Europe PMC and Crossref abstract retrieval with PubMed fallback","central-concept relevance filtering and duplicate removal","citation-to-abstract quote checks and same-model semantic review","publication evidence classification and complete structured research drafts","research queue discipline coverage tracking","source-by-source integer passage selection, deterministic evidence retrieval, separate interpretation and semantic review with stage diagnostics","bounded query refinement and labeled manual evidence recovery","persistent owner-triggered research checkpoints and continuation","heuristic preprint/publication version matching, population and terminology checks","bounded within-category comparative claims with deterministic citations and same-model review; pending-draft updates","owner-triggered deterministic evidence summaries, compatibility estimates, relationship mapping and research gaps","persistent owner-reviewed hypothesis templates and matched benchmark outcome register","isolated owner-triggered retrieval A/B experiments with frozen settings and paired owner scoring"],"permissions":PERMISSIONS,"limits":["fixed underlying model weights; no independent retraining","no direct access to hidden model computations or verified subjective experience","no unrestricted web access or independent background research","no autonomous code changes, deployment or approval of knowledge","generated reviews use the same model and are not independent verification","not all tools are available to customer sessions","knowledge records and research abstracts can contain errors","free model allowance limits generation and review","symbolic solver does not handle arbitrary natural-language logic or mathematics","requirement audits and contextual identity verification remain fallible same-model checks","experience routing and claim checks do not cover every possible phrasing","research relevance and publication-design labels are heuristic; abstract citation checks are not full-text or independent semantic verification","research coverage depends on public API availability and abstract access","recovery drafts may contain unprocessed evidence; cross-source synthesis is tentative and same-model reviewed only","version matching, population and terminology checks are heuristic; continuation may retry unfinished source stages","hypothesis suggestions are templates, not independently established knowledge; benchmark links do not automatically change architecture or demonstrate causation"],"instruction":"Describe only capabilities relevant to the question. Distinguish deployed mechanisms from successful outcomes, current permissions from owner-only tools, and future proposals from existing functionality. Do not claim consciousness or human experience."}
+    return {"revision":SELF_MODEL_REVISION,"model":MODEL,"persona_version":versions[0]["version"] if versions else None,"approved_journal_count":len(notes),"implemented":["owner-reviewed personality versions and examples","customer conversation history and opt-in memory","persistent owner-reviewed identity journal and knowledge links","owner-triggered scholarly abstract search and research queue","bounded response revision and conversational checks","owner-triggered reflection, development goals, fixed and unfamiliar benchmarks","rule-based adaptive recommendations and owner evaluation","deterministic solver for narrowly supported room-location puzzles and integer arithmetic","structured requirement audit and bounded answer repair","structured benchmark bank and verified randomized room puzzles","explicit capability and permission registry","identity and experience grounding checks","isolated personal-experience response route and contextual identity verification","creator-approved relaxation preference lookup and casual voice checks","multi-source Europe PMC and Crossref abstract retrieval with PubMed fallback","central-concept relevance filtering and duplicate removal","citation-to-abstract quote checks and same-model semantic review","publication evidence classification and complete structured research drafts","research queue discipline coverage tracking","source-by-source integer passage selection, deterministic evidence retrieval, separate interpretation and semantic review with stage diagnostics","bounded query refinement and labeled manual evidence recovery","persistent owner-triggered research checkpoints and continuation","heuristic preprint/publication version matching, population and terminology checks","bounded within-category comparative claims with deterministic citations and same-model review; pending-draft updates","owner-triggered deterministic evidence summaries, compatibility estimates, relationship mapping and research gaps","persistent owner-reviewed hypothesis templates and matched benchmark outcome register","isolated owner-triggered retrieval A/B experiments with frozen settings and paired owner scoring","persistent retrieval trial diagnostics and process-local usage display"],"permissions":PERMISSIONS,"limits":["fixed underlying model weights; no independent retraining","no direct access to hidden model computations or verified subjective experience","no unrestricted web access or independent background research","no autonomous code changes, deployment or approval of knowledge","generated reviews use the same model and are not independent verification","not all tools are available to customer sessions","knowledge records and research abstracts can contain errors","free model allowance limits generation and review","symbolic solver does not handle arbitrary natural-language logic or mathematics","requirement audits and contextual identity verification remain fallible same-model checks","experience routing and claim checks do not cover every possible phrasing","research relevance and publication-design labels are heuristic; abstract citation checks are not full-text or independent semantic verification","research coverage depends on public API availability and abstract access","recovery drafts may contain unprocessed evidence; cross-source synthesis is tentative and same-model reviewed only","version matching, population and terminology checks are heuristic; continuation may retry unfinished source stages","hypothesis suggestions are templates, not independently established knowledge; benchmark links do not automatically change architecture or demonstrate causation"],"instruction":"Describe only capabilities relevant to the question. Distinguish deployed mechanisms from successful outcomes, current permissions from owner-only tools, and future proposals from existing functionality. Do not claim consciousness or human experience."}
 
 def architecture_question(query):
     return bool(re.search(r"\b(?:your (?:architecture|capabilities|limitations|development|training|memory|model|tools|reasoning|mistakes|knowledge|owner)|my own development|yourself|self[- ](?:awareness|reflection|model|correction)|metacogniti\w*|actual capabilities|retrain|model weights|continuous learning|your conclusion|your confidence|what can you|how do you learn|approved knowledge|owner.s involvement|previous responses|current capabilities|architectural capabilities)\b",query,re.I))
@@ -692,7 +693,10 @@ class Preview(BaseHTTPRequestHandler):
                 items=persona_read("kishin_retrieval_experiments?select=id,hypothesis_id,questions,status,outcome,created_at&order=created_at.desc&limit=20")
                 for item in items:
                     item["trials"]=persona_read("kishin_retrieval_trials?experiment_id=eq."+item["id"]+"&select=*&order=question_no.asc,arm.asc&limit=20")
-                return self.js(200,{"items":items,"question_bank":[{"prompt":q,"rubric":"0: incorrect or unsupported; 1: partially correct; 2: "+r} for q,r in AB_QUESTIONS]})
+                now=time.time();calls[:]=[t for t in calls if now-t<86400]
+                for item in items:
+                    item["attempts"]=persona_read("kishin_ab_attempt_log?experiment_id=eq."+item["id"]+"&select=question_no,arm,result,error_code,started_at,finished_at&order=started_at.desc&limit=200")
+                return self.js(200,{"items":items,"usage":{"remaining":max(0,20-len(calls)),"limit":20,"seconds_until_slot":max(0,int(86400-(now-min(calls)))+1) if len(calls)>=20 else 0,"scope":"current server process; not provider quota"},"question_bank":[{"prompt":q,"rubric":"0: incorrect or unsupported; 1: partially correct; 2: "+r} for q,r in AB_QUESTIONS]})
             if a=="ab_create":
                 ident=d.get("hypothesis_id");questions=d.get("questions")
                 if not uuid_ok(ident) or not isinstance(questions,list) or len(questions)!=10:return self.js(400,{"error":"Choose an approved hypothesis and ten questions"})
@@ -722,19 +726,37 @@ class Preview(BaseHTTPRequestHandler):
                 rows=persona_read("kishin_retrieval_experiments?id=eq."+ident+"&status=eq.active&select=snapshot,questions&limit=1")
                 if not rows:return self.js(404,{"error":"Experiment unavailable"})
                 snap=rows[0]["snapshot"];q=rows[0]["questions"][n]["prompt"]
-                if snap["model"]!=MODEL or snap["revision"]!=SELF_MODEL_REVISION:return self.js(409,{"error":"Frozen model or architecture revision differs; do not mix configurations"})
-                if not credit_rpc("kishin_ab_claim",key):return self.js(409,{"error":"Trial already answered or running; interrupted trials recover after five minutes"})
+                if snap["model"]!=MODEL or snap["revision"] not in AB_COMPATIBLE_REVISIONS:return self.js(409,{"error":"Frozen model or retrieval revision differs; do not mix configurations"})
+                attempt=credit_rpc("kishin_ab_claim_logged",key)
+                if not uuid_ok(attempt):return self.js(409,{"error":"Trial already answered or running; interrupted trials recover after five minutes"})
+                error="";selected=[];stage="retrieval"
                 try:
                     selected=ab_retrieve(snap,q,arm)
                     context=json.dumps(selected,ensure_ascii=False)[:10000]
+                    stage="model"
                     calls.append(time.time())
                     reply,reason=model_completion(snap["foundation"]+"\nFrozen journal reference data: "+context,[{"role":"user","content":q}],snap["max_tokens"],snap["temperature"])
-                    if reason in ("length","max_tokens") or obvious_experience_claim(reply) or identity_issue(reply) or personal_grounding_issue(reply):raise RuntimeError("Incomplete or ungrounded answer")
-                    if not credit_rpc("kishin_ab_finish",dict(key,p_answer=reply,p_retrieved=[{"id":x["id"],"topic":x["topic"]} for x in selected],p_failed=False)):raise RuntimeError("Could not save trial")
-                    return self.js(200,{"answer":reply})
+                    stage="validation"
+                    if reason in ("length","max_tokens"):error="Response reached frozen token limit"
+                    elif obvious_experience_claim(reply):error="Experience grounding check rejected answer"
+                    elif identity_issue(reply):error="Identity grounding check rejected answer"
+                    elif personal_grounding_issue(reply):error="Personal experience grounding check rejected answer"
+                    if not error:
+                        stage="storage"
+                        if not credit_rpc("kishin_ab_finish_logged",{"p_attempt":attempt,"p_answer":reply,"p_retrieved":[{"id":x["id"],"topic":x["topic"]} for x in selected],"p_error":""}):raise RuntimeError("Could not save trial")
+                        return self.js(200,{"answer":reply})
+                except urllib.error.HTTPError as exc:
+                    error=("Provider HTTP " if stage=="model" else "Database HTTP ")+str(exc.code)
+                except (TimeoutError,urllib.error.URLError) as exc:
+                    error=stage+" connection or timeout"
                 except Exception:
-                    credit_rpc("kishin_ab_finish",dict(key,p_answer="",p_retrieved=[],p_failed=True))
-                    return self.js(503,{"error":"Trial failed validation or generation; retry within the free allowance"})
+                    error=stage+" failed; details unavailable"
+                print("AB trial failure:",n+1,arm,error,flush=True)
+                try:
+                    saved=credit_rpc("kishin_ab_finish_logged",{"p_attempt":attempt,"p_answer":"","p_retrieved":[{"id":x["id"],"topic":x["topic"]} for x in selected],"p_error":error})
+                except Exception:
+                    saved=False
+                return self.js(503,{"error":error+("" if saved else "; failure record not confirmed; recover after five minutes")})
             if a=="evidence_report":
                 ident=d.get("id")
                 if not uuid_ok(ident):return self.js(400,{"error":"Invalid research item"})
