@@ -18,7 +18,7 @@ def locally_negated(text, start):
     if re.search(r"\bnot (?:true|correct|accurate) that\s+(?:nothing|no\s+\w+|nobody)\s*$",prefix):
         return False
     # Keep these scoped to a directly adjacent proposition, not an entire sentence.
-    if re.search(r"\b(?:no (?:evidence|data|study|finding|result)|not\s+(?:\w+\s+){0,2}(?:track|measure|assess|count|evaluate|test)|(?:wrong|incorrect|misleading|inaccurate)\s+to\s+(?:describe|characterize|classify|call|refer to)\s+(?:\w+\s+){0,4}(?:as\s+)?)\s*$",prefix):
+    if re.search(r"\b(?:no (?:evidence|data|study|finding|result)(?:\s+that\s+(?:this|it|the result|the study))?|not\s+(?:\w+\s+){0,2}(?:track|measure|assess|count|evaluate|test)|(?:wrong|incorrect|misleading|inaccurate)\s+to\s+(?:describe|characterize|classify|call|refer to)\s+(?:\w+\s+){0,4}(?:as\s+)?)\s*$",prefix):
         return True
     return bool(re.search(r"\b(?:not|never|no|neither|cannot|nothing)(?:\s+(?:here|there|actually|necessarily|alone|directly|independently|a|an|the|to|be|been|being|really|does|do|did|can|could|would|will|is|are|was|were))*\s*$|(?:n't)\s*$",prefix)) and not bool(re.search(r"\bnot\s+only\s*$",prefix))
 
@@ -87,7 +87,7 @@ def review(prompt, answer, required_groups=()):
             findings.append(Finding("requirement_review","Check coverage: "+label,""))
     # Strong claims are candidates for review; do not infer falsity.
     for m in re.finditer(r"\b(?:proves?|guarantees?|definitively establishes?|ensures?|always results? in)\b",answer,re.I):
-        if locally_negated(answer,m.start()):continue
+        if locally_negated(answer,m.start()) or _inside_rejected_quote(answer,m):continue
         findings.append(Finding("certainty_review","Check whether the strength of this claim is supported by evidence.",m.group(0)))
     return findings
 
@@ -123,6 +123,14 @@ class EvidenceRule:
     source_id: str
     supported: tuple
     conflicting: tuple
+
+def _inside_rejected_quote(text, match):
+    # Conservative: match only a paired quoted span within the same sentence.
+    # A quote by itself is not rejection.
+    for q in re.finditer(r"""(?:'[^'\n]{1,150}'|"[^"\n]{1,150}"|“[^”\n]{1,150}”|‘[^’\n]{1,150}’)\s+(?:is|was|would be)\s+(?:misleading|incorrect|wrong|inaccurate|false)\b""",text,re.I):
+        if q.start()<=match.start()<match.end()<=q.end():
+            return True
+    return False
 
 def _rejected_quote(text, match):
     before=text[:match.start()].rstrip()
