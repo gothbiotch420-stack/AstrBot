@@ -1121,7 +1121,9 @@ class Preview(BaseHTTPRequestHandler):
             if a=="owner_logout":
                 OWNER_SESSIONS.pop(self.session_id(),None)
                 return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
-            if a in ("owner_chats","owner_review","owner_chat_pause"):
+            if a=="owner_moderation_state":
+                return self.js(200,moderation())
+            if a in ("owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit"):
                 key=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
                 if not key:return self.js(503,{"error":"Chat review needs SUPABASE_SERVICE_ROLE_KEY in Render"})
                 if SUPABASE_URL!="https://sfrdumrhbpnhmhkjzeia.supabase.co":return self.js(503,{"error":"Database configuration invalid"})
@@ -1141,6 +1143,7 @@ class Preview(BaseHTTPRequestHandler):
                 if a=="owner_account_pause":
                     ident=d.get("id")
                     if not uuid_ok(ident) or not isinstance(d.get("paused"),bool):return self.js(400,{"error":"Invalid account setting"})
+                    if not admin_get("customer_profiles?user_id=eq."+ident+"&select=user_id&limit=1"):return self.js(404,{"error":"Account not found"})
                     return self.js(200,{"suspended":moderate("account",ident,d["paused"])})
                 if a=="owner_chats":
                     rows=admin_get("conversations?select=id,title,created_at&order=created_at.desc&limit=50")
