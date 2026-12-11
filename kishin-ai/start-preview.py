@@ -618,6 +618,18 @@ def topic_words(value):
     stop=set("about what which when where why how this that these those with from have has had will would could should does did can may might must into than then them they their there here your you our and the for not are was were been being but all some any only more also please answer question draft says identify explain briefly rewrite conclusion".split())
     return set(re.findall(r"[a-z]{4,}",str(value).lower()))-stop
 
+def effective_model_budget(now):
+    # Both limits apply. A process restart must not make persisted attempts disappear.
+    local = max(0,20-len(calls))
+    local_wait = max(0,int(86400-(now-min(calls)))+1) if len(calls)>=20 else 0
+    durable = credit_rpc("kishin_model_budget_status",{})
+    if not isinstance(durable,dict) or type(durable.get("remaining")) is not int or not 0<=durable["remaining"]<=20 or durable.get("limit")!=20:
+        raise RuntimeError("Persistent AI allowance unavailable")
+    wait = durable.get("seconds_until_slot")
+    if type(wait) not in (int,float) or not 0<=wait<=86401:
+        raise RuntimeError("Persistent AI allowance unavailable")
+    return {"remaining":min(local,durable["remaining"]),"limit":20,"seconds_until_slot":max(local_wait,int(wait)),"local_remaining":local,"durable_remaining":durable["remaining"],"scope":"rolling 24h; lower of local and persistent limits; provider quota separate"}
+
 def model_completion(prompt,items,max_tokens,temperature):
     # Reserve every actual provider attempt, including retries and research, before network I/O.
     # Fail closed when the durable budget is unavailable; never switch to a paid fallback.
@@ -717,7 +729,7 @@ class Preview(BaseHTTPRequestHandler):
                 now=time.time();calls[:]=[t for t in calls if now-t<86400]
                 for item in items:
                     item["attempts"]=persona_read("kishin_ab_attempt_log?experiment_id=eq."+item["id"]+"&select=question_no,arm,result,error_code,started_at,finished_at&order=started_at.desc&limit=200")
-                return self.js(200,{"items":items,"usage":{"remaining":max(0,20-len(calls)),"limit":20,"seconds_until_slot":max(0,int(86400-(now-min(calls)))+1) if len(calls)>=20 else 0,"scope":"current server process; not provider quota"},"question_bank":[{"prompt":q,"rubric":"0: incorrect or unsupported; 1: partially correct; 2: "+r} for q,r in AB_QUESTIONS]})
+                return self.js(200,{"items":items,"usage":effective_model_budget(now),"question_bank":[{"prompt":q,"rubric":"0: incorrect or unsupported; 1: partially correct; 2: "+r} for q,r in AB_QUESTIONS]})
             if a=="ab_create":
                 ident=d.get("hypothesis_id");questions=d.get("questions")
                 if not uuid_ok(ident) or not isinstance(questions,list) or len(questions)!=10:return self.js(400,{"error":"Choose an approved hypothesis and ten questions"})
