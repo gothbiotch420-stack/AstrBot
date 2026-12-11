@@ -619,6 +619,10 @@ def topic_words(value):
     return set(re.findall(r"[a-z]{4,}",str(value).lower()))-stop
 
 def model_completion(prompt,items,max_tokens,temperature):
+    # Reserve every actual provider attempt, including retries and research, before network I/O.
+    # Fail closed when the durable budget is unavailable; never switch to a paid fallback.
+    if credit_rpc("kishin_reserve_model_attempt",{}) is not True:
+        raise RuntimeError("Free AI allowance exhausted. Please try again later. No paid fallback.")
     req=urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions",data=json.dumps({"model":MODEL,"messages":[{"role":"system","content":prompt}]+items,"max_tokens":max_tokens,"temperature":temperature}).encode(),headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},method="POST")
     with urllib.request.urlopen(req,timeout=25) as res:d=json.loads(res.read(1000000))
     choice=d["choices"][0]
