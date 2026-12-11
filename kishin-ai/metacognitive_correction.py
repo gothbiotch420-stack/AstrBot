@@ -17,7 +17,7 @@ def _counts(findings):
     return Counter((f.code,f.detail,f.evidence.casefold()) for f in findings)
 
 def evaluate_revision(prompt, original, revise, *, budget=0, required_groups=(),
-                      rules=(), source_ids=(), guard=None, max_chars=12000):
+                      rules=(), source_ids=(), guard=None, acceptance=None, max_chars=12000):
     """Invoke a caller-supplied revision callback at most once.
     Caller must enforce the real provider quota, permissions, timeout and safety.
     Guard is mandatory for candidate acceptance and returns True on passing.
@@ -50,6 +50,16 @@ def evaluate_revision(prompt, original, revise, *, budget=0, required_groups=(),
         return result("new_flags",candidate,after,1)
     if len(after)>=len(before):
         return result("no_detected_improvement",candidate,after,1)
+    # Lexical flags cannot establish relevance or preservation of correct content.
+    # Require a separate evaluator to explicitly approve the original/candidate pair.
+    if acceptance is None:
+        return result("owner_review_required",candidate,after,1)
+    try:
+        approved=acceptance(prompt,original,candidate) is True
+    except Exception:
+        approved=False
+    if not approved:
+        return result("acceptance_rejected",candidate,after,1)
     return result("candidate_improved",candidate,after,1,selected=candidate)
 
 def metrics(results):
@@ -73,8 +83,12 @@ def self_test():
     assert evaluate_revision(p,original,revise).status=="review_only"
     assert not calls
     assert evaluate_revision(p,original,revise,budget=1).status=="review_only"
-    good=evaluate_revision(p,original,revise,budget=1,guard=lambda s:True)
+    good=evaluate_revision(p,original,revise,budget=1,guard=lambda s:True,acceptance=lambda p,o,c: c=="Evaluate my generated responses.")
     assert good.status=="candidate_improved" and good.selected!=original and len(calls)==1
+    pending=evaluate_revision(p,original,revise,budget=1,guard=lambda s:True)
+    assert pending.status=="owner_review_required" and pending.selected==original
+    irrelevant=evaluate_revision(p,original,lambda *a:"The sky is blue.",budget=1,guard=lambda s:True,acceptance=lambda *a:False)
+    assert irrelevant.status=="acceptance_rejected" and irrelevant.selected==original
     bad=evaluate_revision(p,original,lambda *a:"This proves consciousness.",budget=1,guard=lambda s:True)
     assert bad.status=="new_flags" and bad.selected==original
     unchanged=evaluate_revision(p,original,lambda *a:original,budget=1,guard=lambda s:True)
