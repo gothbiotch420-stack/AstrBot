@@ -16,6 +16,38 @@ def locally_negated(text, start):
     prefix=re.split(r"[.!?;,\n:]|\b(?:but|however|yet|although)\b",prefix)[-1]
     return bool(re.search(r"\b(?:not|never|no|neither|cannot|nothing)(?:\s+(?:here|there|actually|necessarily|alone|directly|independently|a|an|the|to|be|been|being|really|does|do|did|can|could|would|will|is|are|was|were))*\s*$|(?:n't)\s*$",prefix)) and not bool(re.search(r"\bnot\s+only\s*$",prefix))
 
+
+# Scoped equivalences only. No global synonym substitution: it can invert meaning.
+# Each group is an explicit, reviewable family of expressions, not an inferred fact.
+_EQUIVALENCES=(
+    ("regression rate","new errors",
+     "previously correct answer becomes incorrect",
+     "previously correct answers become incorrect",
+     "correct responses become wrong",
+     "correct answers turn into incorrect ones",
+     "new mistakes introduced by revision"),
+    ("same underlying investigation","one underlying study",
+     "same underlying experiment","same original study",
+     "two reports of a single experiment"),
+    ("two independent studies","independent replications",
+     "each publication reports a separate experiment",
+     "two separately conducted investigations",
+     "independent experiments",
+     "separate empirical investigations"),
+)
+
+def equivalent_phrases(phrases):
+    """Expand only explicitly registered phrase families, without chaining."""
+    original=tuple(phrases)
+    keys={p.casefold() for p in original}
+    expanded=list(original)
+    for family in _EQUIVALENCES:
+        if keys.intersection(p.casefold() for p in family):
+            for phrase in family:
+                if phrase.casefold() not in {p.casefold() for p in expanded}:
+                    expanded.append(phrase)
+    return tuple(expanded)
+
 def subject_expected(prompt):
     """Only explicit self-evaluation requests; ambiguous requests remain unknown."""
     ai = re.search(r"\b(?:your own (?:architecture|behavior|behaviour|development|reasoning|responses)|your (?:developmental )?milestones|evaluate (?:yourself|your performance)|within your current architecture)\b", prompt, re.I)
@@ -44,7 +76,7 @@ def review(prompt, answer, required_groups=()):
     for label, alternatives in required_groups:
         if not alternatives or any(not isinstance(x,str) or not x.strip() for x in alternatives):
             raise ValueError("Each requirement needs nonempty literal alternatives")
-        if not any(re.search(r"(?<!\w)"+re.escape(x)+r"(?!\w)",answer,re.I) for x in alternatives):
+        if not _hits(answer,equivalent_phrases(alternatives)):
             findings.append(Finding("requirement_review","Check coverage: "+label,""))
     # Strong claims are candidates for review; do not infer falsity.
     for m in re.finditer(r"\b(?:proves?|guarantees?|definitively establishes?|ensures?|always results? in)\b",answer,re.I):
@@ -67,6 +99,7 @@ def self_test():
     assert review("What is known?","This is uncertain, but it proves consciousness.")
     assert subject_expected("Evaluate your own architecture and human learning.")=="mixed"
     assert review("Evaluate your own architecture.","Judge how well the person communicating with me reasons.")
+    assert not review("Compare systems","Count cases where a previously correct answer becomes incorrect.",[("regression rate",("regression rate","new errors"))])
     assert review("Question"," ")[0].code=="empty_answer"
     try:
         review("Question","Answer",[("invalid",("",))])
@@ -102,10 +135,12 @@ def evidence_review(answer, rules, available_source_ids):
         for group in (rule.supported,rule.conflicting):
             if not group or any(not isinstance(p,str) or not p.strip() for p in group):
                 raise ValueError("Rules require nonempty phrase alternatives")
-        if set(p.casefold() for p in rule.supported)&set(p.casefold() for p in rule.conflicting):
+        supported=equivalent_phrases(rule.supported)
+        conflicting=equivalent_phrases(rule.conflicting)
+        if set(p.casefold() for p in supported)&set(p.casefold() for p in conflicting):
             raise ValueError("Supported and conflicting phrases must differ")
-        supports=_hits(answer,rule.supported)
-        conflicts=_hits(answer,rule.conflicting)
+        supports=_hits(answer,supported)
+        conflicts=_hits(answer,conflicting)
         if supports and conflicts:
             findings.append(Finding("contradiction_review","Check apparent conflicting statements about "+rule.key+"; quotation, negation or contrasting conditions may explain them.", " | ".join(supports+conflicts)))
         if conflicts and rule.source_id in available:
@@ -122,6 +157,8 @@ def evidence_self_test():
     assert [f.code for f in evidence_review("They represent one underlying study.",[rule],[])]==["reference_missing_review"]
     assert not evidence_review("The two publications appeared in different years.",[rule],["sleep-note"])
     assert not evidence_review("They are not two independent studies.",[rule],["sleep-note"])
+    assert evidence_review("Each publication reports a separate experiment.",[rule],["sleep-note"])[0].code=="evidence_conflict_review"
+    assert not evidence_review("They are two reports of a single experiment.",[rule],["sleep-note"])
     assert evidence_review("They are not one underlying study, but two independent studies.",[rule],["sleep-note"])[0].code=="evidence_conflict_review"
     try:
         evidence_review("x",[EvidenceRule("bad","s",("x",),("X",))],["s"])
