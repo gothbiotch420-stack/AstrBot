@@ -14,6 +14,12 @@ def locally_negated(text, start):
     prefix=text[max(0,start-100):start].lower().replace("’","'")
     # Do not cross punctuation or contrast boundaries.
     prefix=re.split(r"[.!?;,\n:]|\b(?:but|however|yet|although)\b",prefix)[-1]
+    # Explicitly opposed propositions are not equivalent to their inner negation.
+    if re.search(r"\bnot (?:true|correct|accurate) that\s+(?:nothing|no\s+\w+|nobody)\s*$",prefix):
+        return False
+    # Keep these scoped to a directly adjacent proposition, not an entire sentence.
+    if re.search(r"\b(?:no (?:evidence|data|study|finding|result)|not\s+(?:\w+\s+){0,2}(?:track|measure|assess|count|evaluate|test)|(?:wrong|incorrect|misleading|inaccurate)\s+to\s+(?:describe|characterize|classify|call|refer to)\s+(?:\w+\s+){0,4}(?:as\s+)?)\s*$",prefix):
+        return True
     return bool(re.search(r"\b(?:not|never|no|neither|cannot|nothing)(?:\s+(?:here|there|actually|necessarily|alone|directly|independently|a|an|the|to|be|been|being|really|does|do|did|can|could|would|will|is|are|was|were))*\s*$|(?:n't)\s*$",prefix)) and not bool(re.search(r"\bnot\s+only\s*$",prefix))
 
 
@@ -69,6 +75,7 @@ def review(prompt, answer, required_groups=()):
     expected=subject_expected(prompt)
     pattern=r"\b(?:evaluate|evaluating|assess|assessing|analyze|analyzing|measure|measuring|monitor|monitoring)\s+(?:the\s+)?(?:human(?:'s)?|user(?:'s)?)\s+(?:own\s+)?(?:language|behavior|behaviour|personality|reasoning|performance|learning|identity)\b"
     patterns=(pattern,r"\b(?:judge|assess|evaluate|measure|test)\s+(?:how well\s+)?(?:the\s+)?(?:person (?:communicating|interacting|chatting) with me|human interlocutor|human participant|person asking the question)\s+(?:reasons|learns|performs|communicates|thinks)\b")
+    patterns=patterns+(r"\b(?:track|monitor|measure|evaluate|assess)\s+(?:progress|improvements?|changes)\s+(?:in|of)\s+(?:the\s+)?(?:person who (?:sends me messages|interacts with me)|human interlocutor|user)\b",)
     hit=next((m for p in patterns for m in re.finditer(p,answer,re.I) if not locally_negated(answer,m.start())),None)
     if expected=="ai" and hit:
         findings.append(Finding("subject_review","Check whether the proposed evaluation measures the AI rather than the human; mixed-subject tasks may be valid.",hit.group(0)))
@@ -117,8 +124,18 @@ class EvidenceRule:
     supported: tuple
     conflicting: tuple
 
+def _rejected_quote(text, match):
+    before=text[:match.start()].rstrip()
+    after=text[match.end():].lstrip()
+    if not before or not after or before[-1] not in "'\"“‘" or after[0] not in "'\"”’":
+        return False
+    return bool(re.match(r"['\"”’]\s+(?:is|was|would be)\s+(?:misleading|incorrect|wrong|inaccurate|false)\b",after,re.I))
+
 def _hits(text, phrases):
-    return [p for p in phrases if any(not locally_negated(text,m.start()) for m in re.finditer(r"(?<!\w)"+re.escape(p)+r"(?!\w)",text,re.I))]
+    return [p for p in phrases if any(not locally_negated(text,m.start()) and not _rejected_quote(text,m) for m in re.finditer(r"(?<!\w)"+re.escape(p)+r"(?!\w)",text,re.I))]
+
+def _negated_hits(text, phrases):
+    return [p for p in phrases if any(locally_negated(text,m.start()) for m in re.finditer(r"(?<!\w)"+re.escape(p)+r"(?!\w)",text,re.I))]
 
 def evidence_review(answer, rules, available_source_ids):
     """Audit explicit scoped rules against actually supplied references.
@@ -141,8 +158,11 @@ def evidence_review(answer, rules, available_source_ids):
             raise ValueError("Supported and conflicting phrases must differ")
         supports=_hits(answer,supported)
         conflicts=_hits(answer,conflicting)
+        denied_support=_negated_hits(answer,supported)
         if supports and conflicts:
             findings.append(Finding("contradiction_review","Check apparent conflicting statements about "+rule.key+"; quotation, negation or contrasting conditions may explain them.", " | ".join(supports+conflicts)))
+        if denied_support and rule.source_id in available and not conflicts:
+            findings.append(Finding("evidence_conflict_review","Check explicit denial of a supplied reference for "+rule.key+"."," | ".join(denied_support)))
         if conflicts and rule.source_id in available:
             findings.append(Finding("evidence_conflict_review","Check apparent conflict with supplied reference "+rule.source_id+" for "+rule.key+"."," | ".join(conflicts)))
         if (supports or conflicts) and rule.source_id not in available:
