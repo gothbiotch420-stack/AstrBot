@@ -59,6 +59,62 @@ def self_test():
     else:
         raise AssertionError("Empty alternatives accepted")
 
+
+@dataclass(frozen=True)
+class EvidenceRule:
+    """Owner-reviewed, scope-specific phrase alternatives, not inferred facts."""
+    key: str
+    source_id: str
+    supported: tuple
+    conflicting: tuple
+
+def _hits(text, phrases):
+    return [p for p in phrases if re.search(r"(?<!\w)"+re.escape(p)+r"(?!\w)",text,re.I)]
+
+def evidence_review(answer, rules, available_source_ids):
+    """Audit explicit scoped rules against actually supplied references.
+    A missing reference is not proof of falsity. Phrase hits require human review.
+    Never automatically change an answer or treat approval as independent verification.
+    """
+    findings=[]
+    available=set(available_source_ids)
+    seen=set()
+    for rule in rules:
+        if not rule.key or not rule.source_id or rule.key in seen:
+            raise ValueError("Rules require unique keys and source identifiers")
+        seen.add(rule.key)
+        for group in (rule.supported,rule.conflicting):
+            if not group or any(not isinstance(p,str) or not p.strip() for p in group):
+                raise ValueError("Rules require nonempty phrase alternatives")
+        if set(p.casefold() for p in rule.supported)&set(p.casefold() for p in rule.conflicting):
+            raise ValueError("Supported and conflicting phrases must differ")
+        supports=_hits(answer,rule.supported)
+        conflicts=_hits(answer,rule.conflicting)
+        if supports and conflicts:
+            findings.append(Finding("contradiction_review","Check apparent conflicting statements about "+rule.key+"; quotation, negation or contrasting conditions may explain them.", " | ".join(supports+conflicts)))
+        if conflicts and rule.source_id in available:
+            findings.append(Finding("evidence_conflict_review","Check apparent conflict with supplied reference "+rule.source_id+" for "+rule.key+"."," | ".join(conflicts)))
+        if (supports or conflicts) and rule.source_id not in available:
+            findings.append(Finding("reference_missing_review","Expected reference was not supplied for "+rule.key+"; verify attribution, not truth."," | ".join(supports+conflicts)))
+    return findings
+
+def evidence_self_test():
+    rule=EvidenceRule("duplicate study","sleep-note",("same underlying investigation","one underlying study"),("independent replications","two independent studies"))
+    assert not evidence_review("These represent one underlying study.",[rule],["sleep-note"])
+    assert [f.code for f in evidence_review("They are two independent studies.",[rule],["sleep-note"])]==["evidence_conflict_review"]
+    assert [f.code for f in evidence_review("They represent one underlying study and two independent studies.",[rule],["sleep-note"])]==["contradiction_review","evidence_conflict_review"]
+    assert [f.code for f in evidence_review("They represent one underlying study.",[rule],[])]==["reference_missing_review"]
+    assert not evidence_review("The two publications appeared in different years.",[rule],["sleep-note"])
+    # Quoted/negated conflicts are deliberately review hints, not definitive findings.
+    assert evidence_review("They are not two independent studies.",[rule],["sleep-note"])[0].code=="evidence_conflict_review"
+    try:
+        evidence_review("x",[EvidenceRule("bad","s",("x",),("X",))],["s"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Overlapping rules accepted")
+
 if __name__=="__main__":
     self_test()
+    evidence_self_test()
     print("Deterministic review signal fixtures passed")
