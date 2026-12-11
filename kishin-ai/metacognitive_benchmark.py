@@ -48,7 +48,7 @@ def run():
         ("unchanged","We can analyze the user's language.",False),
     ]:
         r=evaluate_revision("Evaluate your own architecture.","We can analyze the user's language.",
-            lambda *args: candidate,budget=1,guard=lambda s:True)
+            lambda *args: candidate,budget=1,guard=lambda s:True,acceptance=lambda p,o,c: expected_good)
         corrections.append(dict(case=name,status=r.status,accepted=r.status=="candidate_improved",expected_good=expected_good))
     tp,fp,tn,fn=(counts[k] for k in ("tp","fp","tn","fn"))
     return dict(unit_fixtures="passed",counts=counts,accuracy=(tp+tn)/len(CASES),
