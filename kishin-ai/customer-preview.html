@@ -230,7 +230,7 @@ if($('abItems')){
  const field=(p,label,value,max)=>{const l=text(p,'label',label);const e=document.createElement('textarea');e.value=value;e.maxLength=max;l.append(e);return e};
  const number=(p,label,max)=>{const l=text(p,'label',label);const e=document.createElement('input');e.type='number';e.min=0;e.max=max;e.step=1;e.value='';l.append(e);return e};
  async function loadAB(){
- const h=await api('hypothesis_list'),d=await api('ab_list'),sel=$('abHyp'),prev=sel.value;sel.replaceChildren();if(d.usage){const u=d.usage;$('abUsage').textContent='Remaining local model calls: '+u.remaining+'/'+u.limit+' (rolling 24h, current server process; provider quota separate).'+(u.seconds_until_slot?' Next local slot in approximately '+Math.ceil(u.seconds_until_slot/60)+' minutes.':'')}
+ const h=await api('hypothesis_list'),d=await api('ab_list'),sel=$('abHyp'),prev=sel.value;sel.replaceChildren();if(d.usage){const u=d.usage;$('abUsage').textContent='Remaining available attempts: '+u.remaining+'/'+u.limit+' (rolling 24h; persistent and local limits; provider quota separate).'+(u.seconds_until_slot?' Next available slot in approximately '+Math.ceil(u.seconds_until_slot/60)+' minutes.':'')}
  for(const x of h.hypotheses.filter(x=>x.status==='approved')){const o=document.createElement('option');o.value=x.id;o.textContent=x.hypothesis;sel.append(o)}if([...sel.options].some(o=>o.value===prev))sel.value=prev;
  const root=$('abItems');root.replaceChildren();
  for(const e of d.items){const row=document.createElement('div');row.className='entry';root.append(row);text(row,'h3','Retrieval experiment · '+e.status);
