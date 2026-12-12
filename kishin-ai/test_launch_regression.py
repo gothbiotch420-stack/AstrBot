@@ -66,6 +66,26 @@ class LaunchChecks(unittest.TestCase):
         self.assertLess(block.index('method="DELETE"'),block.index("kishin_finish_account_closure"))
         self.assertIn("processing_started_at=not.is.null",source)
         self.assertIn('id="finishDeletion"',page)
+    def test_paused_checkout_recovers_completed_payment_without_capture(self):
+        from unittest.mock import patch, Mock
+        from live_checkout_service import capture
+        row={"id":REF,"user_id":UID,"provider":"paypal","provider_order_id":"ORDER123","credits":25,"amount_cents":499,"status":"pending","policy_version":"2026-12-11-final-sale","policy_accepted_at":"2026-12-11T00:00:00Z"}
+        rpc=Mock(return_value=25)
+        with patch.dict("os.environ",{"PAYPAL_LIVE_MERCHANT_ID":"MERCHANT123"}),patch("live_checkout_service.release_ready",return_value=False),patch("live_checkout_service.provider.request",return_value=self.receipt) as request,patch("live_checkout_service.provider.capture_order") as capture_order:
+            self.assertEqual(capture(UID,REF,row,rpc,allow_new_capture=False),25)
+            request.assert_called_once_with("/v2/checkout/orders/ORDER123")
+            capture_order.assert_not_called()
+            rpc.assert_called_once_with("kishin_live_settle",{"p_order":REF,"p_provider_order":"ORDER123","p_capture":"CAPTURE123","p_cents":499,"p_credits":25})
+            rpc.reset_mock()
+            self.receipt["status"]="APPROVED"
+            with self.assertRaises(RuntimeError):capture(UID,REF,row,rpc,allow_new_capture=False)
+            rpc.assert_not_called()
+            capture_order.assert_not_called()
+    def test_customer_pending_payment_controls(self):
+        page=(ROOT/"customer-preview.html").read_text()
+        self.assertIn("hidden=!state.enabled&&!pending",page)
+        self.assertIn("disabled=!state.enabled||pending",page)
+        self.assertIn("Resolve the existing payment before starting another.",page)
     def test_webhook_reconciliation(self):
         from unittest.mock import patch, Mock
         from live_checkout_service import reconcile_capture_event
