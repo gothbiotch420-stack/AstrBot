@@ -3,7 +3,7 @@ Status: owner review required before accepting payments. Version 2026-12-11.
 Operator: Kishin Kijo LLC. Confirm business support email and jurisdiction before publishing.
 
 ## Terms of service
-KISHIN AI is an AI conversational service inspired by the creator, not direct communication with the human creator. It is for adults aged 18 and over. Responses are generated and can be inaccurate; they are not professional medical, legal, financial or emergency advice. Do not use the service for unlawful conduct, harassment, exploitation, explicit sexual roleplay, attempts to access other accounts or circumvention of safeguards. We may pause or restrict abusive accounts, subject to applicable law and the refund terms below.
+KISHIN AI is an AI conversational service inspired by the creator. It is for adults aged 18 and over. Responses are generated and can be inaccurate; they are not professional medical, legal, financial or emergency advice. Do not use the service for unlawful conduct, harassment, exploitation, explicit sexual roleplay, attempts to access other accounts or circumvention of safeguards. We may pause or restrict abusive accounts, subject to applicable law and the refund terms below.
 
 Credits are one-time purchases in USD, not recurring subscriptions. One credit is used for a successfully delivered customer reply. Credits are nontransferable, are not cash and cannot be resold. No purchase creates a personal relationship with the creator. The service may experience capacity restrictions, interruptions or maintenance. We do not promise continuous availability. Customers will be informed of material changes to pricing or terms before new purchases. Mandatory consumer rights are not waived.
 
