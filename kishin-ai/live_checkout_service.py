@@ -34,12 +34,20 @@ def create(uid,request_id,credits,rpc):
                 return {"order":request_id,"url":url}
     raise RuntimeError("Provider approval link unavailable")
 
-def capture(uid,request_id,row,rpc):
-    if not release_ready():raise RuntimeError("Live checkout is not available")
+def capture(uid,request_id,row,rpc,allow_new_capture=True):
+    from live_checkout import verify_capture
     UUID(uid);UUID(request_id)
-    if row.get("id")!=request_id or row.get("user_id")!=uid or not row.get("provider_order_id") or row.get("status") not in ("pending","verified"):raise ValueError("Order mismatch")
+    if row.get("id")!=request_id or row.get("user_id")!=uid or row.get("provider")!="paypal" or not re.fullmatch(r"[A-Z0-9]{1,36}",row.get("provider_order_id") or "") or row.get("status") not in ("pending","verified"):raise ValueError("Order mismatch")
+    if row.get("policy_version")!="2026-12-11-final-sale" or not row.get("policy_accepted_at"):raise ValueError("Policy acceptance missing")
     order=Order(row["provider_order_id"],request_id,uid,row["credits"],row["amount_cents"],os.environ["PAYPAL_LIVE_MERCHANT_ID"])
-    result=provider.capture_order(order)
+    if allow_new_capture and release_ready() and row["status"]=="pending":
+        result=provider.capture_order(order)
+    else:
+        # Pausing sales must not strand a completed payment. A GET can verify
+        # an existing capture but cannot initiate a new charge.
+        data=provider.request("/v2/checkout/orders/"+order.order_id)
+        if data.get("status")!="COMPLETED":raise RuntimeError("Payment not completed; new payment capture is unavailable")
+        result=verify_capture(order,data)
     return rpc("kishin_live_settle",{"p_order":request_id,"p_provider_order":result["order_id"],"p_capture":result["capture_id"],"p_cents":result["amount_cents"],"p_credits":result["credits"]})
 
 def reconcile_capture_event(event,headers,lookup,rpc):
