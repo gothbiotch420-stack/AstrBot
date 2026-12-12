@@ -1168,6 +1168,21 @@ class Preview(BaseHTTPRequestHandler):
             if a=="owner_logout":
                 OWNER_SESSIONS.pop(self.session_id(),None)
                 return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
+            if a in ("owner_launch_records","owner_reconcile_refund"):
+                if not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+                if a=="owner_launch_records":
+                    return self.js(200,{"privacy":persona_read("kishin_privacy_requests?select=id,user_id,status,created_at&order=created_at.desc&limit=50"),"orders":persona_read("kishin_live_checkout_orders?select=id,provider,amount_cents,credits,status,created_at&order=created_at.desc&limit=50"),"refunds":persona_read("kishin_live_refunds?select=order_id,amount_cents,credits_revoked,credit_shortfall,created_at&order=created_at.desc&limit=50")})
+                ident=d.get("id"); refund=d.get("refund_id")
+                if not uuid_ok(ident) or not isinstance(refund,str) or not re.fullmatch(r"[A-Z0-9]{1,36}",refund) or d.get("confirm")!="RECONCILE VERIFIED REFUND":return self.js(400,{"error":"Invalid refund reconciliation request"})
+                rows=persona_read("kishin_live_checkout_orders?id=eq."+ident+"&select=*&limit=1")
+                if not rows:return self.js(404,{"error":"Order not found"})
+                row=rows[0]
+                if row["provider"]!="paypal" or row["status"] not in ("verified","refunded") or not row.get("capture_id"):return self.js(409,{"error":"Only captured PayPal orders can be reconciled here"})
+                from live_checkout import Order
+                from paypal_live_adapter import verify_full_refund
+                order=Order(row["provider_order_id"],row["id"],row["user_id"],row["credits"],row["amount_cents"],os.environ.get("PAYPAL_LIVE_MERCHANT_ID",""))
+                verified=verify_full_refund(order,refund,row["capture_id"])
+                return self.js(200,credit_rpc("kishin_live_record_refund",{"p_order":ident,"p_capture":verified["capture_id"],"p_refund":verified["refund_id"],"p_cents":verified["amount_cents"]}))
             if a=="owner_moderation_state":
                 return self.js(200,moderation())
             if a in ("owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit"):
