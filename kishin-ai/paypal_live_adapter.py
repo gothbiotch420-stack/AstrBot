@@ -4,7 +4,11 @@ from uuid import UUID, uuid5, NAMESPACE_URL
 from live_checkout import Order,PACKAGES,live_ready,verify_capture
 BASE="https://api-m.paypal.com"
 def request(path,method="GET",body=None,request_id=None):
-    if not live_ready():raise RuntimeError("Live checkout gates are not satisfied")
+    # Read-only reconciliation and signature verification remain available when new sales are paused.
+    read_only=(method=="GET" or (method=="POST" and path=="/v1/notifications/verify-webhook-signature"))
+    if read_only:
+        if not all(os.environ.get(k) for k in ("PAYPAL_LIVE_CLIENT_ID","PAYPAL_LIVE_CLIENT_SECRET","PAYPAL_LIVE_MERCHANT_ID","PAYPAL_LIVE_WEBHOOK_ID")):raise RuntimeError("Live reconciliation credentials missing")
+    elif not live_ready():raise RuntimeError("Live checkout gates are not satisfied")
     if not re.fullmatch(r"/(?:v2/checkout/orders(?:/[A-Z0-9]{1,36}(?:/capture)?)?|v1/notifications/verify-webhook-signature|v2/payments/refunds/[A-Z0-9]{1,36})",path):
         raise ValueError("Unsupported provider endpoint")
     auth=base64.b64encode((os.environ["PAYPAL_LIVE_CLIENT_ID"]+":"+os.environ["PAYPAL_LIVE_CLIENT_SECRET"]).encode()).decode()
