@@ -66,6 +66,39 @@ class LaunchChecks(unittest.TestCase):
         self.assertLess(block.index('method="DELETE"'),block.index("kishin_finish_account_closure"))
         self.assertIn("processing_started_at=not.is.null",source)
         self.assertIn('id="finishDeletion"',page)
+    def test_webhook_reconciliation(self):
+        from unittest.mock import patch, Mock
+        from live_checkout_service import reconcile_capture_event
+        row={"id":REF,"user_id":UID,"provider":"paypal","provider_order_id":"ORDER123","credits":25,"amount_cents":499,"status":"pending","policy_version":"2026-12-11-final-sale","policy_accepted_at":"2026-12-11T00:00:00Z"}
+        event={"event_type":"PAYMENT.CAPTURE.COMPLETED","resource":{"id":"CAPTURE123","supplementary_data":{"related_ids":{"order_id":"ORDER123"}}}}
+        lookup=Mock(return_value=[row])
+        rpc=Mock()
+        with patch.dict("os.environ",{"PAYPAL_LIVE_MERCHANT_ID":"MERCHANT123"}),patch("live_checkout_service.provider.verify_webhook",return_value=True),patch("live_checkout_service.provider.request",return_value=self.receipt) as request:
+            self.assertEqual(reconcile_capture_event(event,{},lookup,rpc)["status"],"reconciled")
+            request.assert_called_once_with("/v2/checkout/orders/ORDER123")
+            rpc.assert_called_once_with("kishin_live_settle",{"p_order":REF,"p_provider_order":"ORDER123","p_capture":"CAPTURE123","p_cents":499,"p_credits":25})
+            rpc.reset_mock()
+            event["resource"]["id"]="WRONG123"
+            with self.assertRaises(ValueError):reconcile_capture_event(event,{},lookup,rpc)
+            rpc.assert_not_called()
+            event["resource"]["id"]="CAPTURE123"
+            row["policy_accepted_at"]=None
+            with self.assertRaises(ValueError):reconcile_capture_event(event,{},lookup,rpc)
+            rpc.assert_not_called()
+    def test_webhook_rejects_bad_signature_before_lookup(self):
+        from unittest.mock import patch, Mock
+        from live_checkout_service import reconcile_capture_event
+        lookup=Mock();rpc=Mock()
+        with patch("live_checkout_service.provider.verify_webhook",return_value=False):
+            with self.assertRaises(PermissionError):reconcile_capture_event({"event_type":"PAYMENT.CAPTURE.COMPLETED"},{},lookup,rpc)
+        lookup.assert_not_called();rpc.assert_not_called()
+    def test_webhook_ignores_unrelated_events(self):
+        from unittest.mock import patch, Mock
+        from live_checkout_service import reconcile_capture_event
+        lookup=Mock();rpc=Mock()
+        with patch("live_checkout_service.provider.verify_webhook",return_value=True):
+            self.assertEqual(reconcile_capture_event({"event_type":"CHECKOUT.ORDER.APPROVED"},{},lookup,rpc)["status"],"ignored")
+        lookup.assert_not_called();rpc.assert_not_called()
     def test_scripted_personality_sequence(self):
         # Validator exercise using fictional, hand-authored replies, NOT model output.
         pairs=[
