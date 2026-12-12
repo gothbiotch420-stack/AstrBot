@@ -44,6 +44,15 @@ class LaunchChecks(unittest.TestCase):
         self.assertIn('id="recoverSignIn"',page)
         self.assertIn("sessionStorage.getItem('kishinLiveRequest')",page)
         self.assertIn("api('live_checkout_capture'",page)
+    def test_final_sale_gate(self):
+        source=(ROOT/"start-preview.py").read_text()
+        page=(ROOT/"customer-preview.html").read_text()
+        service=(ROOT/"live_checkout_service.py").read_text()
+        self.assertIn('d.get("final_sale_ack") is not True',source)
+        self.assertIn('id="finalSaleConsent"',page)
+        self.assertIn("final_sale_ack:true",page)
+        self.assertIn("kishin_live_reserve_order_with_policy",service)
+        self.assertLess(service.index('policy_accepted_at'),service.index('provider.create_order('))
     def test_scripted_personality_sequence(self):
         # Validator exercise using fictional, hand-authored replies, NOT model output.
         pairs=[
