@@ -1355,7 +1355,7 @@ class Preview(BaseHTTPRequestHandler):
                 from live_checkout_service import release_ready,create,capture
                 enabled_live=release_ready() and not moderation(uid)["checkout"] and not moderation(uid)["account"]
                 if a=="live_checkout_status":return self.js(200,{"enabled":enabled_live})
-                if not enabled_live:return self.js(503,{"error":"Live checkout is not available"})
+                if a=="live_checkout_create" and not enabled_live:return self.js(503,{"error":"Live checkout is not available"})
                 request_id=d.get("request_id")
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid order request"})
                 if a=="live_checkout_create":
@@ -1363,7 +1363,7 @@ class Preview(BaseHTTPRequestHandler):
                     return self.js(200,create(uid,request_id,d.get("credits"),credit_rpc))
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&select=*&limit=1")
                 if not rows:return self.js(404,{"error":"Order not found"})
-                balance=capture(uid,request_id,rows[0],credit_rpc)
+                balance=capture(uid,request_id,rows[0],credit_rpc,allow_new_capture=enabled_live)
                 return self.js(200,{"live_balance":balance})
             if a=="state":
                 now=time.time();calls[:]=[t for t in calls if now-t<86400]
