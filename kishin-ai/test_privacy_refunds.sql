@@ -1,0 +1,20 @@
+begin;
+insert into auth.users(id,email) values ('11111111-1111-4111-8111-111111111111','privacy-a@example.invalid'),('22222222-2222-4222-8222-222222222222','privacy-b@example.invalid');
+insert into public.customer_profiles(user_id,memory_enabled) values ('11111111-1111-4111-8111-111111111111',true),('22222222-2222-4222-8222-222222222222',true);
+insert into public.customer_memories(user_id,content) values ('11111111-1111-4111-8111-111111111111','fixture A'),('22222222-2222-4222-8222-222222222222','fixture B');
+insert into public.kishin_live_checkout_orders(id,user_id,provider,provider_order_id,amount_cents,credits) values ('33333333-3333-4333-8333-333333333333','11111111-1111-4111-8111-111111111111','paypal','REFUNDFIXTUREORDER',499,25);
+set local role service_role;
+do $$ declare a jsonb; b jsonb; r jsonb; begin
+ a:=public.kishin_export_customer('11111111-1111-4111-8111-111111111111');
+ if jsonb_array_length(a->'memories')<>1 or a->'memories'->0->>'content'<>'fixture A' then raise exception 'export isolation failed'; end if;
+ a:=public.kishin_request_deletion('11111111-1111-4111-8111-111111111111');
+ b:=public.kishin_request_deletion('11111111-1111-4111-8111-111111111111');
+ if a->>'id'<>b->>'id' then raise exception 'duplicate request'; end if;
+ perform public.kishin_live_settle('33333333-3333-4333-8333-333333333333','REFUNDFIXTUREORDER','REFUNDFIXTURECAPTURE',499,25);
+ r:=public.kishin_live_record_refund('33333333-3333-4333-8333-333333333333','REFUNDFIXTURECAPTURE','REFUNDFIXTURE',499);
+ if (r->>'credits_revoked')::integer<>25 then raise exception 'refund failed'; end if;
+ if public.kishin_live_record_refund('33333333-3333-4333-8333-333333333333','REFUNDFIXTURECAPTURE','REFUNDFIXTURE',499)<>r then raise exception 'duplicate refund'; end if;
+ if (select balance from public.kishin_live_credit_balances where user_id='11111111-1111-4111-8111-111111111111')<>0 then raise exception 'refund balance failed'; end if;
+end $$;
+rollback;
+select (select count(*) from public.kishin_live_refunds) as real_refunds,(select count(*) from public.kishin_privacy_requests) as requests,has_function_privilege('authenticated','public.kishin_export_customer(uuid)','execute') as customer_rpc_access;
