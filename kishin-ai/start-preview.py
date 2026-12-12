@@ -1168,10 +1168,26 @@ class Preview(BaseHTTPRequestHandler):
             if a=="owner_logout":
                 OWNER_SESSIONS.pop(self.session_id(),None)
                 return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
+            if a=="owner_finish_deletion":
+                if not self.authorized():return self.js(403,{"error":"Owner authorization required"})
+                ident=d.get("id")
+                if not uuid_ok(ident) or d.get("confirm")!="PROCESS ACCOUNT DELETION":return self.js(400,{"error":"Explicit request confirmation required"})
+                uid=credit_rpc("kishin_prepare_account_closure",{"p_request":ident})
+                if not uuid_ok(uid):raise RuntimeError("Invalid closure result")
+                key=os.environ.get("SUPABASE_SERVICE_ROLE_KEY","")
+                if not key or SUPABASE_URL!="https://sfrdumrhbpnhmhkjzeia.supabase.co":raise RuntimeError("Auth configuration missing")
+                headers={"apikey":key,"Content-Type":"application/json"}
+                if not key.startswith("sb_secret_"):headers["Authorization"]="Bearer "+key
+                req=urllib.request.Request(SUPABASE_URL+"/auth/v1/admin/users/"+uid,data=json.dumps({"should_soft_delete":True}).encode(),headers=headers,method="DELETE")
+                try:
+                    with urllib.request.urlopen(req,timeout=15) as res:res.read(100000)
+                except urllib.error.HTTPError as exc:
+                    if exc.code!=404:raise
+                return self.js(200,credit_rpc("kishin_finish_account_closure",{"p_request":ident}))
             if a in ("owner_launch_records","owner_reconcile_refund"):
                 if not self.authorized():return self.js(403,{"error":"Owner authorization required"})
                 if a=="owner_launch_records":
-                    return self.js(200,{"privacy":persona_read("kishin_privacy_requests?select=id,user_id,status,created_at&order=created_at.desc&limit=50"),"orders":persona_read("kishin_live_checkout_orders?select=id,provider,amount_cents,credits,status,created_at&order=created_at.desc&limit=50"),"refunds":persona_read("kishin_live_refunds?select=order_id,amount_cents,credits_revoked,credit_shortfall,created_at&order=created_at.desc&limit=50")})
+                    return self.js(200,{"privacy":persona_read("kishin_privacy_requests?select=id,user_id,status,created_at,processing_started_at,completed_at&order=created_at.desc&limit=50"),"orders":persona_read("kishin_live_checkout_orders?select=id,provider,amount_cents,credits,status,created_at&order=created_at.desc&limit=50"),"refunds":persona_read("kishin_live_refunds?select=order_id,amount_cents,credits_revoked,credit_shortfall,created_at&order=created_at.desc&limit=50")})
                 ident=d.get("id"); refund=d.get("refund_id")
                 if not uuid_ok(ident) or not isinstance(refund,str) or not re.fullmatch(r"[A-Z0-9]{1,36}",refund) or d.get("confirm")!="RECONCILE VERIFIED REFUND":return self.js(400,{"error":"Invalid refund reconciliation request"})
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+ident+"&select=*&limit=1")
@@ -1321,6 +1337,7 @@ class Preview(BaseHTTPRequestHandler):
             if a=="logout":
                 sb("/auth/v1/logout",token,method="POST")
                 return self.js(200,{"ok":True})
+            if persona_read("kishin_privacy_requests?user_id=eq."+uid+"&processing_started_at=not.is.null&select=id&limit=1"):return self.js(403,{"error":"Account closure in progress or completed"})
             own="user_id=eq."+uid
             def rest(table,query="",body=None,method="GET",prefer=""):
                 return sb("/rest/v1/"+table+("?"+query if query else ""),token,body,method,prefer)
