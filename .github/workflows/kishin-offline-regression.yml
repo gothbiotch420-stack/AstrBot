@@ -27,7 +27,10 @@ jobs:
           import re
           page=Path("customer-preview.html").read_text()
           scripts=re.findall(r"<script>(.*?)</script>",page,re.S)
-          assert scripts, "No inline scripts found"
+          assert len(scripts)==1, "Expected exactly one inline script"
+          assert page.count("</script>")==1, "Duplicate closing script tag"
+          assert page.count("</html>")==1 and page.strip().endswith("</script></html>"), "Unexpected content outside the HTML document"
+          assert "not direct communication with the human creator" not in Path("customer-policies.html").read_text()
           Path("/tmp/kishin-browser.js").write_text("\n".join(scripts))
           assert 'href="/policies"' in page
           assert 'href="/policies#refunds"' in page
