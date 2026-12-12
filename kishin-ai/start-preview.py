@@ -37,6 +37,7 @@ SUPABASE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY","")
 PAUSED = False
 OWNER_SESSIONS = {}
 OWNER_ATTEMPTS = []
+RECOVERY_ATTEMPTS = []
 CHAT_PAUSES = set()
 OWNER_LOGIN = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>KISHIN AI | Owner</title><style>body{background:#100d11;color:#d0d0d6;font:16px system-ui;max-width:420px;margin:12vh auto;padding:20px}h1{color:#e07182}input,button{display:block;width:100%;box-sizing:border-box;padding:12px;margin:12px 0;background:#28191f;color:white;border:1px solid #792333;border-radius:8px}button{background:#a51e35}</style><h1>KISHIN AI</h1><h2>Owner sign in</h2><form id=\"f\"><label>Username<input id=\"u\" autocomplete=\"username\" value=\"owner\" required></label><label>Password<input id=\"p\" type=\"password\" autocomplete=\"current-password\" required></label><button>Sign in</button></form><p id=\"s\" role=\"status\"></p><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();try{let r=await fetch('/owner-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:document.getElementById('u').value,password:document.getElementById('p').value})});if(!r.ok)throw Error('Sign in failed');location.replace('/owner')}catch(e){document.getElementById('s').textContent=e.message}};</script>"
 
@@ -1247,8 +1248,8 @@ class Preview(BaseHTTPRequestHandler):
             if a in ("pause","resume"):
                 return self.js(200,{"paused":moderate("global","all",a=="pause")})
             if a in ("register","recover"):
-                # Private preview: owner must initiate registration and email tests.
-                if not self.authorized():return self.js(403,{"error":"Registration testing is currently owner-only"})
+                # Private preview: registration remains owner-only; recovery is available to existing customers.
+                if a=="register" and not self.authorized():return self.js(403,{"error":"Registration testing is currently owner-only"})
                 email=d.get("email","")
                 if not isinstance(email,str) or not 3<=len(email)<=254 or "@" not in email:return self.js(400,{"error":"Enter a valid email address"})
                 redirect="?redirect_to=https%3A%2F%2Fkishin-ai.onrender.com%2Fauth%2Fcallback"
@@ -1257,7 +1258,14 @@ class Preview(BaseHTTPRequestHandler):
                     if not isinstance(pw,str) or not 12<=len(pw)<=72 or not isinstance(name,str) or not 1<=len(name.strip())<=60 or d.get("adult") is not True:return self.js(400,{"error":"Name, password of 12–72 characters and adult confirmation required"})
                     sb("/auth/v1/signup"+redirect,body={"email":email,"password":pw,"data":{"display_name":name.strip(),"adult_attested":True}},method="POST")
                 else:
-                    sb("/auth/v1/recover"+redirect,body={"email":email},method="POST")
+                    now=time.time()
+                    RECOVERY_ATTEMPTS[:]=[t for t in RECOVERY_ATTEMPTS if now-t<60]
+                    if len(RECOVERY_ATTEMPTS)>=5:return self.js(429,{"error":"Too many recovery requests. Try again later."})
+                    RECOVERY_ATTEMPTS.append(now)
+                    try:sb("/auth/v1/recover"+redirect,body={"email":email.strip()},method="POST")
+                    except urllib.error.HTTPError as e:
+                        # Do not reveal account existence or account-specific throttling.
+                        if e.code not in (400,404,422,429):raise
                 return self.js(200,{"ok":True})
             if a=="reset_password":
                 t=d.get("token","");pw=d.get("password","")
