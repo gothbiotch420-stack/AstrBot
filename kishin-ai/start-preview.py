@@ -725,6 +725,7 @@ class Preview(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=="/.well-known/apple-developer-merchantid-domain-association":
             return self.reply(200,(ROOT / "apple-developer-merchantid-domain-association").read_bytes(),"application/octet-stream",download=True)
         page_path=urlsplit(self.path).path
+        if page_path=="/policies":return self.reply(200,(ROOT / "customer-policies.html").read_bytes())
         if page_path not in ("/","/owner","/auth/callback"):return self.reply(404,b"Not found","text/plain")
         if not READY:return self.reply(200,LOCKED)
         if page_path=="/owner" and not self.authorized():return self.reply(200,OWNER_LOGIN.encode())
