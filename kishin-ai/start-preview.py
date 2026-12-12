@@ -1328,10 +1328,16 @@ class Preview(BaseHTTPRequestHandler):
                 balance=capture(uid,request_id,rows[0],credit_rpc)
                 return self.js(200,{"live_balance":balance})
             if a=="state":
+                now=time.time();calls[:]=[t for t in calls if now-t<86400]
+                try:
+                    budget=effective_model_budget(now)
+                    availability={"available":budget["remaining"]>0,"retry_after_seconds":budget["seconds_until_slot"] if budget["remaining"]==0 else 0}
+                except Exception:
+                    availability={"available":False,"retry_after_seconds":None}
                 balance=credit_rpc("kishin_trial",{"p_user":uid})
                 live_rows=persona_read("kishin_live_credit_balances?user_id=eq."+uid+"&select=balance&limit=1")
                 live_balance=live_rows[0]["balance"] if live_rows else 0
-                return self.js(200,{"balance":balance,"live_balance":live_balance,"enabled":enabled,"conversations":rest("conversations",own+"&select=id,title&order=created_at.desc&limit=50"),"memories":rest("customer_memories",own+"&select=id,content&order=created_at.desc&limit=50")})
+                return self.js(200,{"balance":balance,"live_balance":live_balance,"availability":availability,"enabled":enabled,"conversations":rest("conversations",own+"&select=id,title&order=created_at.desc&limit=50"),"memories":rest("customer_memories",own+"&select=id,content&order=created_at.desc&limit=50")})
             if a=="export_customer":
                 data=credit_rpc("kishin_export_customer",{"p_user":uid})
                 data["account"]={"id":uid,"email":u.get("email"),"created_at":u.get("created_at")}
@@ -1373,6 +1379,8 @@ class Preview(BaseHTTPRequestHandler):
                 live_rows=persona_read("kishin_live_credit_balances?user_id=eq."+uid+"&select=balance&limit=1")
                 live_balance=live_rows[0]["balance"] if live_rows else 0
                 if preview_balance<1 and live_balance<1:return self.js(402,{"error":"No credits remaining"})
+                now=time.time();calls[:]=[t for t in calls if now-t<86400]
+                if effective_model_budget(now)["remaining"]<1:return self.js(503,{"error":"AI capacity temporarily exhausted. No credits were charged. Please try again later."})
                 response=generate(previous+[{"role":"user","content":msg}],[m["content"] for m in memories])
                 # Validated deterministic review signals are advisory; only a narrow,
                 # high-confidence relevance failure prevents delivery and credit deduction.
