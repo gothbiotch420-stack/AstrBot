@@ -1434,7 +1434,22 @@ class Preview(BaseHTTPRequestHandler):
         except Exception as e:
             print("Preview request failure: "+type(e).__name__,flush=True)
             return self.js(503,{"error":"Private preview request failed ("+type(e).__name__+")"})
+    def paypal_webhook(self):
+        if not READY:return self.js(503,{"error":"Service unavailable"})
+        try:
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=131072 or self.headers.get("Content-Type","").split(";")[0].strip().lower()!="application/json":return self.js(400,{"error":"Invalid notification"})
+            event=json.loads(self.rfile.read(size))
+            from live_checkout_service import reconcile_capture_event
+            result=reconcile_capture_event(event,self.headers,lambda oid:persona_read("kishin_live_checkout_orders?provider=eq.paypal&provider_order_id=eq."+oid+"&select=*&limit=2"),credit_rpc)
+            return self.js(200,result)
+        except PermissionError:return self.js(403,{"error":"Invalid notification signature"})
+        except (ValueError,TypeError,KeyError):return self.js(400,{"error":"Invalid notification"})
+        except Exception as e:
+            print("PayPal reconciliation unavailable: "+type(e).__name__,flush=True)
+            return self.js(503,{"error":"Reconciliation unavailable"})
     def do_POST(self):
+        if urlsplit(self.path).path=="/webhooks/paypal":return self.paypal_webhook()
         if urlsplit(self.path).path not in ("/chat","/preview-api","/owner-login"):return self.js(404,{"error":"Not found"})
         if not READY:return self.js(403,{"error":"Private testing is locked"})
         if self.headers.get("Origin")!="https://kishin-ai.onrender.com" or self.headers.get("Content-Type")!="application/json":return self.js(403,{"error":"Invalid origin or content type"})
