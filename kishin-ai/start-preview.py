@@ -668,6 +668,10 @@ def model_completion(prompt,items,max_tokens,temperature):
         raise RuntimeError("Free AI allowance exhausted. Please try again later. No paid fallback.")
     req=urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions",data=json.dumps({"model":MODEL,"messages":[{"role":"system","content":prompt}]+items,"max_tokens":max_tokens,"temperature":temperature}).encode(),headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},method="POST")
     with urllib.request.urlopen(req,timeout=25) as res:d=json.loads(res.read(1000000))
+    usage=d.get("usage",{})
+    if isinstance(usage,dict):
+        measured={k:usage[k] for k in ("prompt_tokens","completion_tokens","total_tokens") if type(usage.get(k)) is int and usage[k]>=0}
+        if measured:print("AI usage "+json.dumps({"model":MODEL,**measured}),flush=True)
     choice=d["choices"][0]
     reply=choice["message"]["content"]
     if not isinstance(reply,str) or not reply.strip():raise RuntimeError("Empty AI response")
