@@ -53,6 +53,19 @@ class LaunchChecks(unittest.TestCase):
         self.assertIn("final_sale_ack:true",page)
         self.assertIn("kishin_live_reserve_order_with_policy",service)
         self.assertLess(service.index('policy_accepted_at'),service.index('provider.create_order('))
+    def test_account_closure_gates(self):
+        source=(ROOT/"start-preview.py").read_text()
+        page=(ROOT/"customer-preview.html").read_text()
+        start=source.index('if a=="owner_finish_deletion":')
+        end=source.index('if a in ("owner_launch_records","owner_reconcile_refund"):',start)
+        block=source[start:end]
+        self.assertIn("if not self.authorized()",block)
+        self.assertIn("PROCESS ACCOUNT DELETION",block)
+        self.assertIn('"should_soft_delete":True',block)
+        self.assertLess(block.index("kishin_prepare_account_closure"),block.index('method="DELETE"'))
+        self.assertLess(block.index('method="DELETE"'),block.index("kishin_finish_account_closure"))
+        self.assertIn("processing_started_at=not.is.null",source)
+        self.assertIn('id="finishDeletion"',page)
     def test_scripted_personality_sequence(self):
         # Validator exercise using fictional, hand-authored replies, NOT model output.
         pairs=[
