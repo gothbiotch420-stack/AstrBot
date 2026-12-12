@@ -5,7 +5,7 @@ from live_checkout import Order,PACKAGES,live_ready,verify_capture
 BASE="https://api-m.paypal.com"
 def request(path,method="GET",body=None,request_id=None):
     if not live_ready():raise RuntimeError("Live checkout gates are not satisfied")
-    if not re.fullmatch(r"/(?:v2/checkout/orders(?:/[A-Z0-9]{1,36}(?:/capture)?)?|v1/notifications/verify-webhook-signature)",path):
+    if not re.fullmatch(r"/(?:v2/checkout/orders(?:/[A-Z0-9]{1,36}(?:/capture)?)?|v1/notifications/verify-webhook-signature|v2/payments/refunds/[A-Z0-9]{1,36})",path):
         raise ValueError("Unsupported provider endpoint")
     auth=base64.b64encode((os.environ["PAYPAL_LIVE_CLIENT_ID"]+":"+os.environ["PAYPAL_LIVE_CLIENT_SECRET"]).encode()).decode()
     token_req=urllib.request.Request(BASE+"/v1/oauth2/token",data=b"grant_type=client_credentials",headers={"Authorization":"Basic "+auth,"Content-Type":"application/x-www-form-urlencoded"},method="POST")
@@ -43,3 +43,15 @@ def verify_webhook(event,headers):
     payload={name:h[key] for name,key in needed.items()}
     payload.update(webhook_id=os.environ.get("PAYPAL_LIVE_WEBHOOK_ID",""),webhook_event=event)
     return request("/v1/notifications/verify-webhook-signature","POST",payload).get("verification_status")=="SUCCESS"
+
+
+def verify_full_refund(order,refund_id,capture_id):
+    """Validate a server-fetched completed refund; never initiate a refund."""
+    from live_checkout import money_cents
+    if not re.fullmatch(r"[A-Z0-9]{1,36}",refund_id) or not re.fullmatch(r"[A-Z0-9]{1,36}",capture_id):raise ValueError("Invalid refund identifiers")
+    d=request("/v2/payments/refunds/"+refund_id)
+    if d.get("id")!=refund_id or d.get("status")!="COMPLETED" or money_cents(d.get("amount"))!=order.amount_cents:raise ValueError("Refund not verified")
+    from urllib.parse import urlsplit
+    expected="/v2/payments/captures/"+capture_id
+    if not any(l.get("rel")=="up" and urlsplit(l.get("href","")).scheme=="https" and urlsplit(l.get("href","")).hostname in ("api-m.paypal.com","api.paypal.com") and urlsplit(l.get("href","")).path==expected for l in d.get("links",[])):raise ValueError("Refund capture mismatch")
+    return {"refund_id":refund_id,"capture_id":capture_id,"amount_cents":order.amount_cents}
