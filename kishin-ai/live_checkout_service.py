@@ -41,3 +41,28 @@ def capture(uid,request_id,row,rpc):
     order=Order(row["provider_order_id"],request_id,uid,row["credits"],row["amount_cents"],os.environ["PAYPAL_LIVE_MERCHANT_ID"])
     result=provider.capture_order(order)
     return rpc("kishin_live_settle",{"p_order":request_id,"p_provider_order":result["order_id"],"p_capture":result["capture_id"],"p_cents":result["amount_cents"],"p_credits":result["credits"]})
+
+def reconcile_capture_event(event,headers,lookup,rpc):
+    """Authenticate a PayPal event and independently verify a completed payment.
+    Never initiate a capture, refund or new order from a webhook.
+    """
+    from live_checkout import verify_capture
+    if not isinstance(event,dict) or not provider.verify_webhook(event,headers):raise PermissionError("Webhook signature invalid")
+    if event.get("event_type")!="PAYMENT.CAPTURE.COMPLETED":return {"status":"ignored"}
+    resource=event.get("resource",{})
+    if not isinstance(resource,dict):raise ValueError("Invalid capture event")
+    related=resource.get("supplementary_data",{}).get("related_ids",{})
+    order_id=related.get("order_id","");capture_id=resource.get("id","")
+    if not isinstance(order_id,str) or not isinstance(capture_id,str) or not re.fullmatch(r"[A-Z0-9]{1,36}",order_id) or not re.fullmatch(r"[A-Z0-9]{1,36}",capture_id):raise ValueError("Invalid provider identifiers")
+    rows=lookup(order_id)
+    if not rows:return {"status":"unmatched"}
+    if len(rows)!=1:raise ValueError("Ambiguous local order")
+    row=rows[0]
+    if row.get("provider")!="paypal" or row.get("provider_order_id")!=order_id:raise ValueError("Order mismatch")
+    if row.get("status")=="refunded":return {"status":"already_refunded"}
+    if row.get("status") not in ("pending","verified") or row.get("policy_version")!="2026-12-11-final-sale" or not row.get("policy_accepted_at"):raise ValueError("Order not eligible")
+    order=Order(order_id,row["id"],row["user_id"],row["credits"],row["amount_cents"],os.environ["PAYPAL_LIVE_MERCHANT_ID"])
+    verified=verify_capture(order,provider.request("/v2/checkout/orders/"+order_id))
+    if verified["capture_id"]!=capture_id:raise ValueError("Capture event mismatch")
+    rpc("kishin_live_settle",{"p_order":order.reference,"p_provider_order":order_id,"p_capture":verified["capture_id"],"p_cents":verified["amount_cents"],"p_credits":verified["credits"]})
+    return {"status":"reconciled"}
