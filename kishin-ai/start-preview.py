@@ -1337,6 +1337,7 @@ class Preview(BaseHTTPRequestHandler):
                 request_id=d.get("request_id")
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid order request"})
                 if a=="live_checkout_create":
+                    if d.get("final_sale_ack") is not True or d.get("policy_version")!="2026-12-11-final-sale":return self.js(400,{"error":"Acknowledge the current final-sale policy before checkout"})
                     return self.js(200,create(uid,request_id,d.get("credits"),credit_rpc))
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&select=*&limit=1")
                 if not rows:return self.js(404,{"error":"Order not found"})
