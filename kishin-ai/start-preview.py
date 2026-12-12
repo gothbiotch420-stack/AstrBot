@@ -1293,9 +1293,24 @@ class Preview(BaseHTTPRequestHandler):
                 rest("customer_profiles",body={"user_id":uid,"memory_enabled":False},method="POST")
                 profiles=[{"memory_enabled":False}]
             enabled=bool(profiles[0]["memory_enabled"])
+            if a in ("live_checkout_status","live_checkout_create","live_checkout_capture"):
+                from live_checkout_service import release_ready,create,capture
+                enabled_live=release_ready() and not moderation(uid)["checkout"] and not moderation(uid)["account"]
+                if a=="live_checkout_status":return self.js(200,{"enabled":enabled_live})
+                if not enabled_live:return self.js(503,{"error":"Live checkout is not available"})
+                request_id=d.get("request_id")
+                if not uuid_ok(request_id):return self.js(400,{"error":"Invalid order request"})
+                if a=="live_checkout_create":
+                    return self.js(200,create(uid,request_id,d.get("credits"),credit_rpc))
+                rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&select=*&limit=1")
+                if not rows:return self.js(404,{"error":"Order not found"})
+                balance=capture(uid,request_id,rows[0],credit_rpc)
+                return self.js(200,{"live_balance":balance})
             if a=="state":
                 balance=credit_rpc("kishin_trial",{"p_user":uid})
-                return self.js(200,{"balance":balance,"enabled":enabled,"conversations":rest("conversations",own+"&select=id,title&order=created_at.desc&limit=50"),"memories":rest("customer_memories",own+"&select=id,content&order=created_at.desc&limit=50")})
+                live_rows=persona_read("kishin_live_credit_balances?user_id=eq."+uid+"&select=balance&limit=1")
+                live_balance=live_rows[0]["balance"] if live_rows else 0
+                return self.js(200,{"balance":balance,"live_balance":live_balance,"enabled":enabled,"conversations":rest("conversations",own+"&select=id,title&order=created_at.desc&limit=50"),"memories":rest("customer_memories",own+"&select=id,content&order=created_at.desc&limit=50")})
             if a=="export_customer":
                 data=credit_rpc("kishin_export_customer",{"p_user":uid})
                 data["account"]={"id":uid,"email":u.get("email"),"created_at":u.get("created_at")}
@@ -1333,7 +1348,10 @@ class Preview(BaseHTTPRequestHandler):
                 memories=rest("customer_memories",own+"&select=content&order=created_at.desc&limit=10") if enabled else []
                 request_id=d.get("request_id")
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid request ID"})
-                if credit_rpc("kishin_trial",{"p_user":uid})<1:return self.js(402,{"error":"No preview credits remaining"})
+                preview_balance=credit_rpc("kishin_trial",{"p_user":uid})
+                live_rows=persona_read("kishin_live_credit_balances?user_id=eq."+uid+"&select=balance&limit=1")
+                live_balance=live_rows[0]["balance"] if live_rows else 0
+                if preview_balance<1 and live_balance<1:return self.js(402,{"error":"No credits remaining"})
                 response=generate(previous+[{"role":"user","content":msg}],[m["content"] for m in memories])
                 # Validated deterministic review signals are advisory; only a narrow,
                 # high-confidence relevance failure prevents delivery and credit deduction.
@@ -1341,7 +1359,7 @@ class Preview(BaseHTTPRequestHandler):
                 review_flags=live_findings(msg,response)
                 if review_flags:print("Customer review signals: "+",".join(review_flags),flush=True)
                 if "irrelevant_self_evaluation" in review_flags:return self.js(503,{"error":"Response did not answer the question. Please retry; no credit was charged."})
-                result=credit_rpc("kishin_store_reply",{"p_user":uid,"p_conversation":ident,"p_request":request_id,"p_message":msg,"p_reply":response})
+                result=credit_rpc("kishin_store_reply" if preview_balance>0 else "kishin_live_store_reply",{"p_user":uid,"p_conversation":ident,"p_request":request_id,"p_message":msg,"p_reply":response})
                 return self.js(200,result)
             return self.js(400,{"error":"Unknown action"})
         except urllib.error.HTTPError as e:return self.js(503,{"error":"Account or AI request failed (HTTP "+str(e.code)+"). No paid fallback."})
