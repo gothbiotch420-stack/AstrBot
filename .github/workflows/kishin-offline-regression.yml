@@ -19,3 +19,19 @@ jobs:
       - name: Run offline regression tests
         working-directory: kishin-ai
         run: python3 -m unittest -v test_customer_review_regression test_launch_regression
+      - name: Check browser JavaScript syntax
+        working-directory: kishin-ai
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          page=Path("customer-preview.html").read_text()
+          scripts=re.findall(r"<script>(.*?)</script>",page,re.S)
+          assert scripts, "No inline scripts found"
+          Path("/tmp/kishin-browser.js").write_text("\n".join(scripts))
+          assert 'href="/policies"' in page
+          assert 'href="/policies#refunds"' in page
+          assert 'if page_path=="/policies"' in Path("start-preview.py").read_text()
+          assert "2026-12-11-final-sale" in Path("customer-policies.html").read_text()
+          PY
+          node --check /tmp/kishin-browser.js
