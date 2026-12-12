@@ -16,7 +16,8 @@ def create(uid,request_id,credits,rpc):
     if not release_ready():raise RuntimeError("Live checkout is not available")
     UUID(uid);UUID(request_id)
     if type(credits) is not int or credits not in PACKAGES:raise ValueError("Invalid package")
-    row=rpc("kishin_live_reserve_order",{"p_user":uid,"p_request":request_id,"p_credits":credits})
+    row=rpc("kishin_live_reserve_order_with_policy",{"p_user":uid,"p_request":request_id,"p_credits":credits,"p_policy":"2026-12-11-final-sale"})
+    if row.get("policy_version")!="2026-12-11-final-sale" or not row.get("policy_accepted_at"):raise RuntimeError("Policy acceptance not recorded")
     if row["user_id"]!=uid or row["credits"]!=credits or row["status"]!="pending":raise ValueError("Order mismatch")
     if row.get("provider_order_id"):
         data=provider.request("/v2/checkout/orders/"+row["provider_order_id"])
