@@ -1296,6 +1296,13 @@ class Preview(BaseHTTPRequestHandler):
             if a=="state":
                 balance=credit_rpc("kishin_trial",{"p_user":uid})
                 return self.js(200,{"balance":balance,"enabled":enabled,"conversations":rest("conversations",own+"&select=id,title&order=created_at.desc&limit=50"),"memories":rest("customer_memories",own+"&select=id,content&order=created_at.desc&limit=50")})
+            if a=="export_customer":
+                data=credit_rpc("kishin_export_customer",{"p_user":uid})
+                data["account"]={"id":uid,"email":u.get("email"),"created_at":u.get("created_at")}
+                return self.js(200,data)
+            if a=="request_account_deletion":
+                if d.get("confirm")!="DELETE MY ACCOUNT":return self.js(400,{"error":"Explicit confirmation required"})
+                return self.js(200,credit_rpc("kishin_request_deletion",{"p_user":uid}))
             if a=="memory_toggle":
                 if not isinstance(d.get("enabled"),bool):return self.js(400,{"error":"Invalid setting"})
                 rest("customer_profiles",own,{"memory_enabled":d["enabled"]},"PATCH")
@@ -1328,6 +1335,12 @@ class Preview(BaseHTTPRequestHandler):
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid request ID"})
                 if credit_rpc("kishin_trial",{"p_user":uid})<1:return self.js(402,{"error":"No preview credits remaining"})
                 response=generate(previous+[{"role":"user","content":msg}],[m["content"] for m in memories])
+                # Validated deterministic review signals are advisory; only a narrow,
+                # high-confidence relevance failure prevents delivery and credit deduction.
+                from live_review import live_findings
+                review_flags=live_findings(msg,response)
+                if review_flags:print("Customer review signals: "+",".join(review_flags),flush=True)
+                if "irrelevant_self_evaluation" in review_flags:return self.js(503,{"error":"Response did not answer the question. Please retry; no credit was charged."})
                 result=credit_rpc("kishin_store_reply",{"p_user":uid,"p_conversation":ident,"p_request":request_id,"p_message":msg,"p_reply":response})
                 return self.js(200,result)
             return self.js(400,{"error":"Unknown action"})
