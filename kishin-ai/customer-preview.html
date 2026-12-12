@@ -45,9 +45,28 @@ async function showWallets(force=false){if(!$('walletStack')||walletLoading||pay
 if($('walletStack')){document.querySelectorAll('[data-package]').forEach(b=>b.onclick=async()=>{if(walletLoading||paymentBusy)return;chosenCredits=Number(b.dataset.package);document.querySelectorAll('[data-package]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('walletTotal').textContent='USD '+walletPrices[chosenCredits];await showWallets(true)});$('retryWallets').onclick=()=>showWallets(true);document.querySelectorAll('[data-tab="creditsPanel"]').forEach(b=>b.addEventListener('click',()=>showWallets()));}
 if($('loadAccounts'))$('loadAccounts').onclick=run(loadAccounts);
 if($('launchRecords')){
- const loadRecords=async()=>{const d=await api('owner_launch_records');for(const [id,title,rows,format] of [
- ['privacyQueue','Deletion requests',d.privacy,x=>x.id+' · customer '+x.user_id+' · '+x.status+' · '+x.created_at],
- ['liveOrders','Live orders',d.orders,x=>x.id+' · '+x.provider+' · 
+ const loadRecords=async()=>{
+  const d=await api('owner_launch_records');
+  const groups=[
+   ['privacyQueue','Deletion requests',d.privacy,x=>x.id+' | customer '+x.user_id+' | '+x.status+' | '+x.created_at],
+   ['liveOrders','Live orders',d.orders,x=>x.id+' | '+x.provider+' | USD '+(x.amount_cents/100).toFixed(2)+' | '+x.credits+' credits | '+x.status],
+   ['refundRecords','Verified refunds',d.refunds,x=>x.order_id+' | USD '+(x.amount_cents/100).toFixed(2)+' | revoked '+x.credits_revoked+' | shortfall '+x.credit_shortfall]
+  ];
+  for(const [id,title,rows,format] of groups){
+   const root=$(id);root.replaceChildren();
+   const h=document.createElement('h4');h.textContent=title;root.append(h);
+   for(const x of rows){const p=document.createElement('p');p.className='entry';p.textContent=format(x);root.append(p)}
+   if(!rows.length){const p=document.createElement('p');p.textContent='No records.';root.append(p)}
+  }
+ };
+ $('launchRecords').onclick=run(loadRecords);
+ $('reconcileRefund').onclick=run(async()=>{
+  if(!confirm('Verify this completed provider refund and reconcile customer credits?'))return;
+  const d=await api('owner_reconcile_refund',{id:$('refundOrder').value.trim(),refund_id:$('refundProvider').value.trim(),confirm:'RECONCILE VERIFIED REFUND'});
+  $('launchRecordStatus').textContent='Refund reconciled. Credits revoked: '+d.credits_revoked+'. Shortfall: '+d.credit_shortfall;
+  await loadRecords();
+ });
+}
 async function loadAccounts(){const d=await api('owner_accounts');$('ownerAccounts').replaceChildren();for(const a of d.accounts){const row=document.createElement('div');row.className='entry';const label=document.createElement('p');label.textContent=(a.display_name||'Customer')+' · '+a.user_id+' · '+(a.suspended?'Suspended':'Active');const b=document.createElement('button');b.textContent=a.suspended?'Restore access':'Suspend account';b.onclick=run(async()=>{if(!confirm(a.suspended?'Restore this account?':'Suspend this account? Its credits will be retained.'))return;await api('owner_account_pause',{id:a.user_id,paused:!a.suspended});await loadAccounts()});row.append(label,b);$('ownerAccounts').append(row)}if(!d.accounts.length)$('ownerAccounts').textContent='No customer profiles yet.'}
 if($('finishDeletion'))$('finishDeletion').onclick=run(async()=>{const id=$('closureRequest').value.trim();if(prompt('Type PROCESS ACCOUNT DELETION to permanently close this requested account.')!=='PROCESS ACCOUNT DELETION')return;const d=await api('owner_finish_deletion',{id,confirm:'PROCESS ACCOUNT DELETION'});$('launchRecordStatus').textContent='Account deletion status: '+d.status;$('launchRecords').click()});
 if($('loadAudit'))$('loadAudit').onclick=run(async()=>{const d=await api('owner_audit');$('auditEvents').replaceChildren();for(const a of d.events){const p=document.createElement('p');p.className='entry';p.textContent=a.created_at+' · '+a.scope+' · '+a.target+' · '+(a.blocked?'Restricted':'Restored');$('auditEvents').append(p)}if(!d.events.length)$('auditEvents').textContent='No moderation actions yet.'});
