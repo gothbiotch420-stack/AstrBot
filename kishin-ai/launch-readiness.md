@@ -116,3 +116,9 @@ After the user privately signed in, the existing KISHIN AI application and its p
 In Production mode, Apple Pay Web showed no registered domains, and Webhook subscriptions showed no existing subscriptions. The live HTTPS domain-association URL returned HTTP 200 with 9,098 bytes, exactly matching the repository file (SHA-256 f092f3f0d8dc78157f2470440f9c3417483482e1ba8d260c4a8c0e1fc9a92591). That verifies file availability, not Apple's domain approval or agreement acceptance. Registration awaits explicit user confirmation because it accepts Apple's Web Merchant Terms and authorizes a production payment domain.
 
 No domain, webhook subscription, credential, seller setting, service plan or checkout switch was changed during this inspection. Production webhooks must wait for a verified deployed handler and protected signing-key configuration. Documentation: https://developer.squareup.com/docs/web-payments/apple-pay and https://developer.apple.com/apple-pay/terms/apple-pay-web/.
+
+## Approved production Apple Pay domain registration
+
+On December 15, the owner explicitly approved registering kishin-ai.onrender.com for production Apple Pay, including the stated acceptance of Apple's Web Merchant Terms, while keeping checkout disabled. The current verification file downloaded from Square matched the repository and live file exactly (9,098 bytes and the SHA-256 recorded above). After submitting Verify in the existing KISHIN AI application's Production Apple Pay Web settings, the console listed kishin-ai.onrender.com with status Verified.
+
+This completes domain registration only. No payment was initiated, no token was copied or replaced, no production code/schema/environment variable was changed, and commercial checkout remains disabled. Payment notifications, protected production configuration, real wallet/provider integration tests, merchant/service eligibility, capacity and the other launch gates remain incomplete.
