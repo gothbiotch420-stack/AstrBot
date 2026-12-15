@@ -1,0 +1,162 @@
+"""Exercise customer chat delivery with mocked provider and storage boundaries."""
+
+import unittest
+from unittest.mock import Mock
+
+import test_customer_authorization as authorization
+
+UID = authorization.UID
+
+
+class ChatFulfillment(unittest.TestCase):
+    def setUp(self):
+        self.api = authorization.Authorization()
+        self.api.setUp()
+        self.generated = Mock(return_value="here's a strange hypothetical for you.")
+        self.api.ns.update(
+            {
+                "generate": self.generated,
+                "moderation": Mock(
+                    return_value={
+                        "account": False,
+                        "global": False,
+                        "conversation": False,
+                    }
+                ),
+                "calls": [],
+                "effective_model_budget": Mock(return_value={"remaining": 18}),
+            }
+        )
+        self.preview_balance = 3
+        self.live_balance = 0
+        self.memory_enabled = False
+        self.history = []
+        self.conversation_visible = True
+        self.sb_paths = []
+        self.api.sb.side_effect = self.sb
+        self.api.rpc.side_effect = self.rpc
+        self.api.ns["persona_read"].side_effect = lambda query: (
+            [{"balance": self.live_balance}]
+            if query.startswith("kishin_live_credit_balances?")
+            else []
+        )
+
+    def sb(self, path, *args, **kwargs):
+        self.sb_paths.append(path)
+        if path == "/auth/v1/user":
+            return {"id": UID, "email_confirmed_at": "fixture"}
+        if path.startswith("/rest/v1/customer_profiles?"):
+            return [{"memory_enabled": self.memory_enabled}]
+        if path.startswith("/rest/v1/conversations?"):
+            return [{"id": UID}] if self.conversation_visible else []
+        if path.startswith("/rest/v1/chat_messages?"):
+            return self.history
+        if path.startswith("/rest/v1/customer_memories?"):
+            return [{"content": "fixture preference: silver crescent moon"}]
+        raise AssertionError("Unexpected storage request")
+
+    def rpc(self, action, body):
+        if action == "kishin_trial":
+            return self.preview_balance
+        if action in ("kishin_store_reply", "kishin_live_store_reply"):
+            return {"id": UID, "reply": body["p_reply"], "balance": 2}
+        raise AssertionError("Unexpected credit mutation")
+
+    def call(self, message="distract me with a weird hypothetical", **fields):
+        return self.api.call(
+            "chat", token="fixture", message=message, request_id=UID, **fields
+        )
+
+    def assert_no_spend(self):
+        self.assertFalse(
+            any(
+                call.args[0] in ("kishin_store_reply", "kishin_live_store_reply")
+                for call in self.api.rpc.call_args_list
+            )
+        )
+
+    def test_exhausted_capacity_does_not_generate_or_spend(self):
+        self.api.ns["effective_model_budget"].return_value = {"remaining": 0}
+        self.assertEqual(self.call()[0], 503)
+        self.generated.assert_not_called()
+        self.assert_no_spend()
+
+    def test_unavailable_budget_does_not_generate_or_spend(self):
+        self.api.ns["effective_model_budget"].side_effect = RuntimeError(
+            "Budget unavailable"
+        )
+        self.assertEqual(self.call()[0], 503)
+        self.generated.assert_not_called()
+        self.assert_no_spend()
+
+    def test_provider_failure_does_not_spend(self):
+        self.generated.side_effect = RuntimeError("Provider unavailable")
+        self.assertEqual(self.call()[0], 503)
+        self.assert_no_spend()
+
+    def test_rejected_reply_does_not_spend(self):
+        self.generated.return_value = "Blue sky."
+        self.assertEqual(self.call("Evaluate your own architecture.")[0], 503)
+        self.assert_no_spend()
+
+    def test_preview_credit_is_used_first(self):
+        self.live_balance = 5
+        self.assertEqual(self.call()[0], 200)
+        self.assertEqual(self.api.rpc.call_args.args[0], "kishin_store_reply")
+        self.assertEqual(self.api.rpc.call_args.args[1]["p_user"], UID)
+
+    def test_purchased_credit_uses_distinct_ledger(self):
+        self.preview_balance = 0
+        self.live_balance = 5
+        self.assertEqual(self.call()[0], 200)
+        self.assertEqual(self.api.rpc.call_args.args[0], "kishin_live_store_reply")
+
+    def test_zero_credit_avoids_generation(self):
+        self.preview_balance = 0
+        self.assertEqual(self.call()[0], 402)
+        self.generated.assert_not_called()
+        self.assert_no_spend()
+
+    def test_memory_opt_out_excludes_saved_memory(self):
+        self.assertEqual(self.call()[0], 200)
+        self.assertEqual(self.generated.call_args.args[1], [])
+        self.assertFalse(any("customer_memories?" in path for path in self.sb_paths))
+
+    def test_enabled_memory_is_scoped_to_authenticated_identity(self):
+        self.memory_enabled = True
+        self.assertEqual(self.call()[0], 200)
+        self.assertIn("silver crescent moon", self.generated.call_args.args[1][0])
+        self.assertTrue(
+            any("customer_memories?user_id=eq." + UID in path for path in self.sb_paths)
+        )
+
+    def test_history_is_ordered_and_bounded_in_storage_request(self):
+        self.history = [
+            {
+                "role": "assistant" if i % 2 == 0 else "user",
+                "content": f"fixture turn {i}",
+            }
+            for i in range(8)
+        ]
+        self.assertEqual(self.call(id=UID)[0], 200)
+        context = self.generated.call_args.args[0]
+        self.assertEqual(context[:-1], list(reversed(self.history)))
+        self.assertEqual(context[-1]["role"], "user")
+        self.assertTrue(
+            any(
+                "chat_messages?user_id=eq." + UID in path and "limit=8" in path
+                for path in self.sb_paths
+            )
+        )
+
+    def test_unowned_conversation_never_reaches_model(self):
+        self.conversation_visible = False
+        self.assertEqual(self.call(id=UID)[0], 404)
+        self.generated.assert_not_called()
+        self.assert_no_spend()
+
+    def test_suspended_account_never_reaches_model(self):
+        self.api.ns["moderation"].return_value["account"] = True
+        self.assertEqual(self.call()[0], 403)
+        self.generated.assert_not_called()
+        self.assert_no_spend()

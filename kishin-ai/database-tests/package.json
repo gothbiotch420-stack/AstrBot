@@ -1,0 +1,15 @@
+{
+  "name": "kishin-database-tests",
+  "version": "1.0.0",
+  "description": "Disposable local PostgreSQL tests with synthetic data",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "keywords": [],
+  "license": "AGPL-3.0-or-later",
+  "type": "commonjs",
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  },
+  "private": true
+}

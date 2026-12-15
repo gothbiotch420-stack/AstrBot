@@ -1,0 +1,260 @@
+"""Run the actual API dispatcher with mocked identity and storage services."""
+
+import ast
+import io
+import json
+import re
+import time
+import unittest
+import urllib.error
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+UID = "11111111-1111-4111-8111-111111111111"
+OTHER = "22222222-2222-4222-8222-222222222222"
+
+
+class Authorization(unittest.TestCase):
+    def setUp(self):
+        tree = ast.parse(Path(__file__).with_name("start-preview.py").read_text())
+        preview = next(
+            n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Preview"
+        )
+        method = next(
+            n
+            for n in preview.body
+            if isinstance(n, ast.FunctionDef) and n.name == "preview_api"
+        )
+        self.rpc = Mock(return_value={})
+        self.sb = Mock(
+            side_effect=lambda path, *args: (
+                {"id": UID, "email_confirmed_at": "fixture"}
+                if path == "/auth/v1/user"
+                else [{"memory_enabled": False}]
+            )
+        )
+        self.ns = {
+            "MODEL_ATTEMPT_LIMIT": 20,
+            "json": json,
+            "time": time,
+            "RECOVERY_ATTEMPTS": [],
+            "re": re,
+            "urllib": urllib,
+            "uuid_ok": lambda value: value == UID,
+            "sb": self.sb,
+            "credit_rpc": self.rpc,
+            "persona_read": Mock(return_value=[]),
+        }
+        exec(
+            compile(
+                ast.Module(body=[method], type_ignores=[]), "<api-dispatcher>", "exec"
+            ),
+            self.ns,
+        )
+
+    def call(self, action, **fields):
+        body = json.dumps({"action": action, **fields}).encode()
+        self.cookie = Mock()
+        handler = SimpleNamespace(
+            headers={"Content-Length": str(len(body))},
+            rfile=io.BytesIO(body),
+            authorized=lambda: False,
+            refresh_cookie=lambda: getattr(self, "refresh", ""),
+            set_customer_cookie=self.cookie,
+            js=lambda code, data: (code, data),
+        )
+        return self.ns["preview_api"](handler)
+
+    def test_sandbox_capture_requires_owner(self):
+        self.assertEqual(self.call("payment_capture", id="ORDER123")[0], 403)
+        self.sb.assert_not_called()
+        self.rpc.assert_not_called()
+
+    def test_owner_actions_reject_customer_token(self):
+        for action in (
+            "owner_chats",
+            "owner_review",
+            "owner_launch_records",
+            "owner_finish_deletion",
+            "checkout_on",
+            "metacognitive_benchmark",
+        ):
+            with self.subTest(action=action):
+                status, _ = self.call(action, token="fixture")
+                self.assertEqual(status, 403)
+        self.rpc.assert_not_called()
+
+    def test_privacy_requires_sign_in(self):
+        for action in ("export_customer", "request_account_deletion"):
+            self.assertEqual(self.call(action, user_id=OTHER)[0], 401)
+        self.rpc.assert_not_called()
+
+    def test_export_uses_verified_identity(self):
+        self.assertEqual(
+            self.call("export_customer", token="fixture", user_id=OTHER)[0], 200
+        )
+        self.rpc.assert_called_once_with("kishin_export_customer", {"p_user": UID})
+
+    def test_deletion_uses_verified_identity(self):
+        self.assertEqual(
+            self.call(
+                "request_account_deletion",
+                token="fixture",
+                user_id=OTHER,
+                confirm="DELETE MY ACCOUNT",
+            )[0],
+            200,
+        )
+        self.rpc.assert_called_once_with("kishin_request_deletion", {"p_user": UID})
+
+    def test_deletion_requires_confirmation(self):
+        self.assertEqual(self.call("request_account_deletion", token="fixture")[0], 400)
+        self.rpc.assert_not_called()
+
+    def test_restore_without_cookie_avoids_provider(self):
+        self.assertEqual(self.call("restore_session"), (200, {"token": None}))
+        self.sb.assert_not_called()
+
+    def test_restore_rotates_refresh_cookie(self):
+        self.refresh = "fixture-old-refresh"
+        self.sb.side_effect = None
+        self.sb.return_value = {
+            "refresh_token": "fixture-new-refresh",
+            "access_token": "fixture-access",
+            "user": {"id": UID},
+        }
+        self.assertEqual(
+            self.call("restore_session"),
+            (200, {"token": "fixture-access", "user": UID}),
+        )
+        self.cookie.assert_called_once_with("fixture-new-refresh")
+        self.sb.assert_called_once_with(
+            "/auth/v1/token?grant_type=refresh_token",
+            body={"refresh_token": "fixture-old-refresh"},
+            method="POST",
+        )
+
+    def test_expired_restore_clears_cookie(self):
+        self.refresh = "fixture-expired"
+        self.sb.side_effect = urllib.error.HTTPError(
+            "https://fixture.invalid", 401, "expired", {}, None
+        )
+        self.assertEqual(self.call("restore_session"), (200, {"token": None}))
+        self.sb.side_effect.close()
+        self.cookie.assert_called_once_with("", 0)
+
+    def test_recovery_hides_account_existence(self):
+        for code in (400, 404, 422, 429):
+            with self.subTest(code=code):
+                self.sb.side_effect = urllib.error.HTTPError(
+                    "https://fixture.invalid", code, "fixture", {}, None
+                )
+                self.assertEqual(
+                    self.call("recover", email="fixture@example.invalid"),
+                    (200, {"ok": True}),
+                )
+
+                self.sb.side_effect.close()
+
+    def test_recovery_limit_prevents_provider_calls(self):
+        self.ns["RECOVERY_ATTEMPTS"] = [time.time()] * 5
+        self.assertEqual(self.call("recover", email="fixture@example.invalid")[0], 429)
+        self.sb.assert_not_called()
+
+    def test_reset_validates_before_provider_call(self):
+        self.assertEqual(
+            self.call("reset_password", token="fixture", password="short")[0], 400
+        )
+        self.sb.assert_not_called()
+
+    def test_reset_revokes_sessions(self):
+        self.sb.side_effect = None
+        self.assertEqual(
+            self.call(
+                "reset_password", token="fixture", password="fixture-long-password"
+            ),
+            (200, {"ok": True}),
+        )
+        self.assertEqual(
+            self.sb.call_args_list[0].args,
+            ("/auth/v1/user", "fixture", {"password": "fixture-long-password"}, "PUT"),
+        )
+        self.assertEqual(self.sb.call_args_list[1].args, ("/auth/v1/logout", "fixture"))
+
+    def test_registration_remains_owner_only(self):
+        self.assertEqual(
+            self.call(
+                "register",
+                email="fixture@example.invalid",
+                password="fixture-long-password",
+                name="Fixture",
+                adult=True,
+            )[0],
+            403,
+        )
+        self.sb.assert_not_called()
+
+    def test_expired_identity_is_not_reported_as_service_outage(self):
+        for code in (401, 403):
+            with self.subTest(code=code):
+                error = urllib.error.HTTPError(
+                    "https://fixture.invalid", code, "expired", {}, io.BytesIO()
+                )
+                self.sb.side_effect = error
+                self.assertEqual(self.call("export_customer", token="fixture")[0], 401)
+                self.rpc.assert_not_called()
+                error.close()
+
+    def test_square_actions_require_customer_authentication(self):
+        for action in ("live_square_status", "live_square_pay", "live_square_recover"):
+            with self.subTest(action=action):
+                self.assertEqual(self.call(action)[0], 401)
+        self.rpc.assert_not_called()
+
+    def test_square_status_is_closed_by_default(self):
+        import square_live_adapter
+
+        with patch.object(square_live_adapter, "ready", return_value=False):
+            self.assertEqual(
+                self.call("live_square_status", token="fixture"),
+                (200, {"enabled": False}),
+            )
+        self.rpc.assert_not_called()
+
+    def test_paused_square_creation_never_reaches_ledger(self):
+        import square_live_adapter
+
+        with patch.object(square_live_adapter, "ready", return_value=False):
+            self.assertEqual(
+                self.call("live_square_pay", token="fixture", request_id=UID)[0], 503
+            )
+        self.rpc.assert_not_called()
+
+    def test_square_recovery_uses_verified_customer_and_scoped_lookup(self):
+        import square_checkout_service
+        import square_live_adapter
+
+        row = {"id": UID, "user_id": UID, "provider": "square"}
+        self.ns["persona_read"].side_effect = lambda query: (
+            [row] if query.startswith("kishin_live_checkout_orders?") else []
+        )
+        with (
+            patch.object(square_live_adapter, "ready", return_value=False),
+            patch.object(
+                square_checkout_service, "recover", return_value={"live_balance": 25}
+            ) as recover,
+        ):
+            self.assertEqual(
+                self.call(
+                    "live_square_recover",
+                    token="fixture",
+                    request_id=UID,
+                    user_id=OTHER,
+                )[0],
+                200,
+            )
+            recover.assert_called_once_with(UID, UID, row, self.rpc)
+        query = self.ns["persona_read"].call_args.args[0]
+        self.assertIn("user_id=eq." + UID, query)
+        self.assertIn("provider=eq.square", query)

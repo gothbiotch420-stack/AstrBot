@@ -67,3 +67,6 @@ GenieData/
 .worktrees/
 
 dashboard/bun.lock
+
+# Local Supabase CLI cache
+/supabase/.temp/

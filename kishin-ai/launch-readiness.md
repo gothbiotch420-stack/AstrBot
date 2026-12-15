@@ -29,3 +29,56 @@ python kishin-ai/test_launch_budget.py
 ```
 
 The test suite uses no AI calls, credentials, or payments. The SQL is already applied to the existing project; do not reapply it there.
+
+
+## Local verification on December 14, 2026 (America/Chicago)
+
+Local branch `local/mac-development` has unpublished changes. Production settings and customer rows were not modified.
+
+- The expanded Python suite passes 89 tests on Python 3.12 and 3.15 using mocked provider and identity calls. This covers password reset validation, refresh rotation, expired sessions, recovery throttling, owner-only registration, customer export/deletion ownership, and sandbox capture authorization.
+- Read-only production catalog checks found RLS enabled on every public table. Internal kishin functions deny execution to anon and authenticated roles. Account closure policies are restrictive. Column grants permit the intended profile and memory changes while credit mutations remain server-only.
+- `test_readonly_customer_isolation.sql` passed on the existing database with two existing profile identities. Each identity could read its own profile and no other user's rows across eight customer tables. This is database-role simulation, not a browser sign-in test.
+- Render remains on the free runtime plan with automatic deployment off. The live health endpoint returned HTTP 200.
+- The application budget RPC reports a service-wide limit of 20 model attempts per rolling 24 hours. No model calls or quota resets were made by this audit. This allowance does not establish capacity for the proposed paid packages.
+- Render's service-level environment variable name list contains sandbox provider variables and no PAYPAL_LIVE variables or live-release approval flags. Linked environment groups are not included in that list, so absence from it alone is not definitive evidence about effective configuration.
+- Supabase's advisor reports leaked-password protection disabled. Supabase documents this feature as requiring Pro or above. No paid upgrade was enabled. Existing application password length checks remain in place. See https://supabase.com/docs/guides/auth/password-security and https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy for the advisor documentation.
+
+Remaining launch evidence includes browser-based confirmation/recovery/session flows using controlled accounts, the frozen retrieval experiment, live merchant approval, verified webhook and fulfillment integration, capacity measurements within the existing allowance, and reviewed policy publication. No local test result authorizes commercial checkout.
+
+
+## Controlled owner inference checks on December 14, 2026 (America/Chicago)
+
+Two synthetic owner tests successfully returned responses through Cloudflare. The music question used 1,273 input tokens and 21 output tokens. A request for distraction without advice used 1,153 input tokens and 32 output tokens and returned a relevant hypothetical without advice. Both used `@cf/meta/llama-3.1-8b-instruct-fast`. The durable daily attempt balance changed from 20 to 18. These owner tests do not debit customer credits. Neither test reply was approved as a new personality example.
+
+After the dashboard chart finished loading, the selected Cloudflare account showed 5.39k neurons over the last 30 days for the same model. The daily counter still showed zero during observation. The initial empty chart was not sufficient evidence of no historical usage. No measured daily neuron delta was available, and historical aggregate usage cannot establish neurons per reply.
+
+The current model ID produced successful API responses despite inconsistent model-catalog URLs. Do not change it solely because a documentation URL redirects. No inference limit, billing setting, deployment, or checkout flag was changed by these tests. The two short samples establish connectivity and basic conversational behavior, not long-conversation capacity or commercial readiness.
+
+
+## Chat delivery and capacity preparation
+
+The local regression suite now passes 104 tests on Python 3.12 and Python 3.15. Twelve additional dispatcher tests cover no debit after unavailable capacity, provider failure or rejected replies; separate trial/live ledgers; zero-credit rejection; memory opt-out; scoped memory retrieval; ordered and bounded conversation history; unowned conversation denial; and suspended-account denial. These storage and provider dependencies are mocked. The history test verifies request composition, not real long-conversation personality consistency.
+
+A third synthetic live owner test asked whether the speaker was the actual human or an AI. The reply explicitly identified itself as KISHIN Kijo's AI counterpart. The durable allowance had 17 attempts left afterward. No test reply was approved into personality examples.
+
+Local source now uses one MODEL_ATTEMPT_LIMIT constant, unchanged at 20. The database status must report an identical integer limit or the application denies requests. Tests cover disagreement, malformed limits, and retaining the database's remaining allowance after a process restart or a future coordinated limit change. The owner capability text was corrected so it no longer claims restarting replenishes the durable budget. Neither source changes nor a higher limit have been deployed. A future increase requires matched application/database settings and measured provider capacity; never delete attempt records to make room.
+
+
+## Square verification and disposable SQL coverage
+
+The local Python suite passes 112 tests on Python 3.12 and Python 3.15. The new square_verification.py module validates server-fetched completed payments against stored customer references, package amounts, USD currency, location and merchant. It rejects cash/external evidence, pending or failed payments, mismatched amounts, refunded payments and malformed identifiers. Its raw-body HMAC verifier checks the exact registered notification URL and body. It has no transport, charging, settlement or HTTP route and is not an end-to-end Square integration.
+
+Seven SQL suites passed in disposable in-memory PGlite databases. They execute the ledger, refund, export, isolation, model allowance and account-closure SQL using synthetic identities. The fixture includes schema metadata and existing closure routine definitions without customer rows or secrets. Tests verify no fixture users or model attempts remain after rollback. The closure test emulates Supabase admin soft deletion through a local deleted_at field, and does not prove real email or Auth API behavior. PGlite's single connection does not prove concurrent transaction behavior.
+
+Square production remains unfinished. The current live ledger only accepts PayPal. Square reservation, capture binding, idempotent settlement, refund/webhook reconciliation, production credentials and merchant eligibility still require implementation/integration verification. Apple Pay also needs production domain registration. No Square production requests were made. Node.js was installed only for local testing from the official distribution after checksum verification, and PGlite was pinned from the package registry. No paid service was provisioned.
+
+References used for the verifier are https://developer.squareup.com/reference/square/objects/Payment and https://developer.squareup.com/docs/webhooks/step3validate. Apple Pay deployment guidance is https://developer.squareup.com/docs/web-payments/apple-pay. The embedded database API is documented at https://pglite.dev/docs/.
+
+
+## Square backend and incremental migration candidate
+
+The local candidate now passes 140 Python tests on both Python 3.12 and Python 3.15, plus eight disposable SQL suites. Square backend routes reserve customer-owned intents with merchant, location and policy acceptance before a gated create request. Completed payments are independently retrieved and verified before settling credits. Read-only recovery stays available when sales are paused, and callbacks require a valid raw-body signature.
+
+The incremental migration supports Square in the live ledger and prevents PayPal from reusing a Square intent. It extends identifier bounds and adds atomic full-refund reconciliation when refund arrives before completion, without making refunded credits temporarily spendable between RPCs. It was created with the verified official Supabase CLI and tested only in PGlite. No production migration, environment change, real payment, refund, or model call was made in this work round.
+
+The candidate includes authenticated live_square_status/pay/recover actions and /webhooks/square. Production wallet UI and SDK integration, Apple Pay domain registration, eligible production credentials, merchant eligibility, actual provider callbacks, partial-refund support, concurrent PostgreSQL verification, and real account/email flows remain incomplete. KISHIN_SQUARE_APPROVED and all release switches must stay disabled. Square setup details are in square-live-setup.md. These local results do not authorize commercial checkout.

@@ -1,0 +1,317 @@
+"""Mock Square transport and execute actual orchestration without real charges."""
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+import square_checkout_service as svc
+import square_live_adapter as provider
+
+UID = "11111111-1111-4111-8111-111111111111"
+REF = "22222222-2222-4222-8222-222222222222"
+OTHER = "33333333-3333-4333-8333-333333333333"
+ENV = {
+    "SQUARE_LIVE_MERCHANT_ID": "MERCHANT123",
+    "SQUARE_LIVE_LOCATION_ID": "LOCATION123",
+    "SQUARE_LIVE_WEBHOOK_URL": "https://kishin-ai.onrender.com/webhooks/square",
+    "SQUARE_LIVE_WEBHOOK_SIGNATURE_KEY": "synthetic-fixture-key",
+}
+
+
+class SquareFlow(unittest.TestCase):
+    def setUp(self):
+        self.environment = patch.dict(os.environ, ENV, clear=True)
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        self.row = {
+            "id": REF,
+            "user_id": UID,
+            "provider": "square",
+            "provider_order_id": None,
+            "credits": 25,
+            "amount_cents": 499,
+            "status": "pending",
+            "policy_version": svc.POLICY,
+            "policy_accepted_at": "fixture",
+            "provider_location_id": "LOCATION123",
+            "provider_merchant_id": "MERCHANT123",
+        }
+        self.payment = {
+            "id": "PAYMENT123",
+            "reference_id": REF,
+            "status": "COMPLETED",
+            "location_id": "LOCATION123",
+            "source_type": "WALLET",
+            "amount_money": {"amount": 499, "currency": "USD"},
+            "total_money": {"amount": 499, "currency": "USD"},
+        }
+        self.location = {
+            "id": "LOCATION123",
+            "merchant_id": "MERCHANT123",
+            "status": "ACTIVE",
+        }
+        self.refund = {
+            "id": "REFUND123",
+            "status": "COMPLETED",
+            "payment_id": "PAYMENT123",
+            "amount_money": {"amount": 499, "currency": "USD"},
+        }
+        self.operations = []
+        self.rpc = Mock(side_effect=self.ledger)
+        self.request = Mock(side_effect=self.transport)
+        self.ready_patch = patch.object(provider, "ready", return_value=True)
+        self.ready = self.ready_patch.start()
+        self.addCleanup(self.ready_patch.stop)
+        self.request_patch = patch.object(provider, "request", self.request)
+        self.request_patch.start()
+        self.addCleanup(self.request_patch.stop)
+
+    def ledger(self, name, args):
+        self.operations.append(name)
+        if name == "kishin_square_reserve_order":
+            return self.row.copy()
+        if name == "kishin_live_bind_order":
+            self.row["provider_order_id"] = args["p_provider_order"]
+            return self.row.copy()
+        if name == "kishin_live_settle":
+            self.row["status"] = "verified"
+            return 25
+        if name == "kishin_square_reconcile_refund":
+            self.row["status"] = "refunded"
+            return {"credits_revoked": 25}
+        raise AssertionError("Unexpected ledger call")
+
+    def transport(self, path, method="GET", body=None):
+        self.operations.append(method + " " + path)
+        if path == "/v2/locations/LOCATION123":
+            return {"location": self.location.copy()}
+        if path == "/v2/payments" and method == "POST":
+            return {"payment": {"id": "PAYMENT123"}}
+        if path == "/v2/payments/PAYMENT123" and method == "GET":
+            return {"payment": self.payment.copy()}
+        if path == "/v2/refunds/REFUND123" and method == "GET":
+            return {"refund": self.refund.copy()}
+        raise AssertionError("Unexpected provider call")
+
+    def pay(self, **changes):
+        args = {
+            "uid": UID,
+            "request_id": REF,
+            "credits": 25,
+            "source": "cnon:synthetic-fixture",
+            "rpc": self.rpc,
+            "policy_version": svc.POLICY,
+            "policy_ack": True,
+        }
+        return svc.pay(**{**args, **changes})
+
+    def notification(self, **changes):
+        event = {
+            "type": "payment.updated",
+            "merchant_id": "MERCHANT123",
+            "data": {"id": "PAYMENT123"},
+            **changes,
+        }
+        body = json.dumps(event).encode()
+        signature = base64.b64encode(
+            hmac.new(
+                ENV["SQUARE_LIVE_WEBHOOK_SIGNATURE_KEY"].encode(),
+                ENV["SQUARE_LIVE_WEBHOOK_URL"].encode() + body,
+                hashlib.sha256,
+            ).digest()
+        ).decode()
+        return body, signature
+
+    def test_closed_gate_never_reserves_or_charges(self):
+        self.ready.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.pay()
+        self.rpc.assert_not_called()
+        self.request.assert_not_called()
+
+    def test_owned_reservation_precedes_payment_and_settlement(self):
+        self.assertEqual(self.pay()["live_balance"], 25)
+        self.assertEqual(
+            self.operations,
+            [
+                "kishin_square_reserve_order",
+                "GET /v2/locations/LOCATION123",
+                "POST /v2/payments",
+                "kishin_live_bind_order",
+                "GET /v2/payments/PAYMENT123",
+                "kishin_live_settle",
+            ],
+        )
+        body = next(
+            c.args[2]
+            for c in self.request.call_args_list
+            if len(c.args) > 1 and c.args[1] == "POST"
+        )
+        self.assertEqual(body["idempotency_key"], REF)
+        self.assertEqual(body["reference_id"], REF)
+        self.assertEqual(body["amount_money"], {"amount": 499, "currency": "USD"})
+
+    def test_bound_retry_never_initiates_second_charge(self):
+        self.pay()
+        self.request.reset_mock()
+        self.assertEqual(self.pay()["live_balance"], 25)
+        self.assertFalse(
+            any(
+                len(c.args) > 1 and c.args[1] == "POST"
+                for c in self.request.call_args_list
+            )
+        )
+
+    def test_cross_account_or_provider_denied_before_provider_call(self):
+        for field, value in (
+            ("user_id", OTHER),
+            ("provider", "paypal"),
+            ("policy_accepted_at", None),
+            ("provider_merchant_id", "OTHER"),
+        ):
+            with self.subTest(field=field):
+                old = self.row[field]
+                self.row[field] = value
+                with self.assertRaises(ValueError):
+                    self.pay()
+                self.row[field] = old
+        self.request.assert_not_called()
+
+    def test_cash_and_missing_acknowledgment_never_reserve(self):
+        for changes in (
+            {"source": "CASH"},
+            {"source": "EXTERNAL"},
+            {"policy_ack": False},
+            {"policy_version": "wrong"},
+            {"credits": True},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.pay(**changes)
+        self.rpc.assert_not_called()
+        self.request.assert_not_called()
+
+    def test_wrong_merchant_prevents_charge(self):
+        self.location["merchant_id"] = "OTHER"
+        with self.assertRaises(ValueError):
+            self.pay()
+        self.assertNotIn("POST /v2/payments", self.operations)
+
+    def test_unverified_payment_never_settles(self):
+        self.payment["status"] = "PENDING"
+        with self.assertRaises(ValueError):
+            self.pay()
+        self.assertNotIn("kishin_live_settle", self.operations)
+
+    def test_readonly_recovery_works_while_sales_are_paused(self):
+        self.ready.return_value = False
+        self.row["provider_order_id"] = "PAYMENT123"
+        self.assertEqual(svc.recover(UID, REF, self.row, self.rpc)["live_balance"], 25)
+        self.assertEqual(
+            self.operations,
+            [
+                "GET /v2/locations/LOCATION123",
+                "GET /v2/payments/PAYMENT123",
+                "kishin_live_settle",
+            ],
+        )
+
+    def test_cross_account_recovery_never_reads_provider(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        with self.assertRaises(ValueError):
+            svc.recover(OTHER, REF, self.row, self.rpc)
+        self.request.assert_not_called()
+        self.rpc.assert_not_called()
+
+    def test_webhook_recovers_payment_after_unbound_timeout(self):
+        body, signature = self.notification()
+        self.ready.return_value = False
+        self.assertEqual(
+            svc.reconcile(body, signature, lambda ref: [self.row.copy()], self.rpc),
+            {"status": "reconciled"},
+        )
+        self.assertNotIn("POST /v2/payments", self.operations)
+        self.assertLess(
+            self.operations.index("kishin_live_bind_order"),
+            self.operations.index("kishin_live_settle"),
+        )
+
+    def test_bad_signature_has_no_provider_or_ledger_effect(self):
+        body, _ = self.notification()
+        lookup = Mock()
+        with self.assertRaises(PermissionError):
+            svc.reconcile(body, "wrong", lookup, self.rpc)
+        lookup.assert_not_called()
+        self.request.assert_not_called()
+        self.rpc.assert_not_called()
+
+    def test_signed_event_cannot_substitute_another_reference(self):
+        body, signature = self.notification()
+        self.payment["reference_id"] = OTHER
+        with self.assertRaises(ValueError):
+            svc.reconcile(body, signature, lambda ref: [self.row.copy()], self.rpc)
+        self.rpc.assert_not_called()
+
+    def test_refund_notification_uses_atomic_reconciliation_without_charge(self):
+        self.payment.update(
+            refunded_money={"amount": 499, "currency": "USD"}, refund_ids=["REFUND123"]
+        )
+        body, signature = self.notification(
+            type="refund.updated", data={"id": "REFUND123"}
+        )
+        self.ready.return_value = False
+        self.assertEqual(
+            svc.reconcile(body, signature, lambda ref: [self.row.copy()], self.rpc),
+            {"status": "refund_reconciled"},
+        )
+        self.assertEqual(
+            [c.args[0] for c in self.rpc.call_args_list],
+            ["kishin_square_reconcile_refund"],
+        )
+        self.assertFalse(any(op.startswith("POST") for op in self.operations))
+
+    def test_pending_refund_never_changes_credits(self):
+        self.refund["status"] = "PENDING"
+        body, signature = self.notification(
+            type="refund.updated", data={"id": "REFUND123"}
+        )
+        lookup = Mock()
+        self.assertEqual(
+            svc.reconcile(body, signature, lookup, self.rpc),
+            {"status": "refund_not_completed"},
+        )
+        lookup.assert_not_called()
+        self.rpc.assert_not_called()
+
+
+class SquareTransport(unittest.TestCase):
+    def test_sandbox_credentials_do_not_enable_production(self):
+        with patch.dict(
+            os.environ,
+            {"SQUARE_MODE": "sandbox", "SQUARE_ACCESS_TOKEN": "fixture"},
+            clear=True,
+        ):
+            self.assertFalse(provider.ready())
+
+    def test_unsupported_endpoint_never_uses_network(self):
+        with patch.object(provider.urllib.request, "urlopen") as network:
+            for path, method in (
+                ("/v2/payments/../other", "GET"),
+                ("/v2/payments/PAYMENT123", "DELETE"),
+                ("/v2/refunds", "POST"),
+            ):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    provider.request(path, method)
+            network.assert_not_called()
+
+    def test_charge_requires_release_gates_even_with_production_token(self):
+        with (
+            patch.dict(os.environ, {"SQUARE_LIVE_ACCESS_TOKEN": "fixture"}, clear=True),
+            patch.object(provider.urllib.request, "urlopen") as network,
+        ):
+            with self.assertRaises(RuntimeError):
+                provider.request("/v2/payments", "POST", {})
+            network.assert_not_called()

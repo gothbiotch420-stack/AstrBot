@@ -1,0 +1,326 @@
+"""Square checkout orchestration candidate for authenticated server routes.
+
+Production schema support and a tested client integration are required before
+release. The caller must supply the identity verified by the authentication API.
+"""
+
+import json
+import os
+import re
+from uuid import UUID
+
+import square_live_adapter as provider
+from live_checkout import PACKAGES
+from square_verification import (
+    SquareOrder,
+    verify_full_refund,
+    verify_payment,
+    verify_webhook_signature,
+)
+
+POLICY = "2026-12-11-final-sale"
+
+
+def pay(uid, request_id, credits, source, rpc, policy_version, policy_ack):
+    """Reserve an owned intent before a gated, idempotent Square payment.
+
+    Args:
+        uid: Verified signed-in customer ID.
+        request_id: Stable UUID reused for retries of this purchase.
+        credits: Catalog package size.
+        source: Token obtained from Square's payment SDK.
+        rpc: Trusted server-only ledger RPC callable.
+        policy_version: Version explicitly acknowledged by the buyer.
+        policy_ack: Explicit boolean acceptance supplied by the customer.
+
+    Returns:
+        Local order ID and the settled live balance.
+
+    Raises:
+        ValueError: Invalid or mismatched order, source, or policy.
+        RuntimeError: Sales are paused or payment is not verified.
+    """
+    if not provider.ready():
+        raise RuntimeError("Square live checkout is unavailable")
+    UUID(uid)
+    UUID(request_id)
+    if type(credits) is not int or credits not in PACKAGES:
+        raise ValueError("Invalid package")
+    if policy_ack is not True or policy_version != POLICY:
+        raise ValueError("Current final-sale acknowledgment required")
+    if (
+        not isinstance(source, str)
+        or not 1 <= len(source) <= 4096
+        or source.strip().upper() in ("CASH", "EXTERNAL")
+    ):
+        raise ValueError("Invalid payment token")
+    merchant = os.environ["SQUARE_LIVE_MERCHANT_ID"]
+    location_id = os.environ["SQUARE_LIVE_LOCATION_ID"]
+    row = rpc(
+        "kishin_square_reserve_order",
+        {
+            "p_user": uid,
+            "p_request": request_id,
+            "p_credits": credits,
+            "p_policy": POLICY,
+            "p_location": location_id,
+            "p_merchant": merchant,
+        },
+    )
+    if (
+        not isinstance(row, dict)
+        or row.get("id") != request_id
+        or row.get("user_id") != uid
+        or row.get("provider") != "square"
+        or row.get("credits") != credits
+        or row.get("amount_cents") != PACKAGES[credits]
+        or row.get("status") not in ("pending", "verified")
+        or row.get("policy_version") != POLICY
+        or not row.get("policy_accepted_at")
+        or row.get("provider_location_id") != location_id
+        or row.get("provider_merchant_id") != merchant
+    ):
+        raise ValueError("Stored Square order mismatch")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", location_id):
+        raise ValueError("Invalid Square location")
+    location = provider.request("/v2/locations/" + location_id).get("location")
+    if (
+        not isinstance(location, dict)
+        or location.get("id") != location_id
+        or location.get("merchant_id") != merchant
+    ):
+        raise ValueError("Square merchant mismatch")
+    ident = row.get("provider_order_id")
+    if not ident:
+        if row["status"] != "pending" or location.get("status") != "ACTIVE":
+            raise ValueError("Square order is not payable")
+        created = provider.request(
+            "/v2/payments",
+            "POST",
+            {
+                "source_id": source,
+                "idempotency_key": request_id,
+                "reference_id": request_id,
+                "location_id": location_id,
+                "autocomplete": True,
+                "amount_money": {"amount": PACKAGES[credits], "currency": "USD"},
+            },
+        )
+        payment = created.get("payment")
+        ident = payment.get("id") if isinstance(payment, dict) else None
+        if not isinstance(ident, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,255}", ident
+        ):
+            raise ValueError("Square payment identifier missing")
+        rpc(
+            "kishin_live_bind_order",
+            {"p_user": uid, "p_request": request_id, "p_provider_order": ident},
+        )
+    if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", ident):
+        raise ValueError("Invalid stored Square payment")
+    order = SquareOrder(
+        request_id, uid, ident, credits, PACKAGES[credits], location_id, merchant
+    )
+    verified = verify_payment(
+        order, provider.request("/v2/payments/" + ident).get("payment"), location
+    )
+    balance = rpc(
+        "kishin_live_settle",
+        {
+            "p_order": request_id,
+            "p_provider_order": ident,
+            "p_capture": verified["capture_id"],
+            "p_cents": verified["amount_cents"],
+            "p_credits": credits,
+        },
+    )
+    return {"order": request_id, "live_balance": balance}
+
+
+def reconcile(raw_body, signature, lookup, rpc):
+    """Reconcile a signed Square notification using independent GET responses.
+
+    Args:
+        raw_body: Original notification bytes.
+        signature: Signature header from Square.
+        lookup: Server-only lookup by local order UUID.
+        rpc: Server-only ledger RPC callable.
+
+    Returns:
+        Reconciliation status. Never initiates a payment.
+
+    Raises:
+        PermissionError: Signature is invalid.
+        ValueError: Notification or retrieved order is inconsistent.
+    """
+    if not verify_webhook_signature(
+        raw_body,
+        signature,
+        os.getenv("SQUARE_LIVE_WEBHOOK_URL", ""),
+        os.getenv("SQUARE_LIVE_WEBHOOK_SIGNATURE_KEY", ""),
+    ):
+        raise PermissionError("Square notification signature invalid")
+    event = json.loads(raw_body)
+    if not isinstance(event, dict):
+        raise ValueError("Invalid Square notification")
+    refund_event = event.get("type") in ("refund.created", "refund.updated")
+    if event.get("type") not in (
+        "payment.created",
+        "payment.updated",
+        "refund.created",
+        "refund.updated",
+    ):
+        return {"status": "ignored"}
+    data = event.get("data", {})
+    ident = data.get("id") if isinstance(data, dict) else None
+    if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", ident):
+        raise ValueError("Invalid Square notification identifier")
+    refund, refund_id = None, None
+    if refund_event:
+        refund_id = ident
+        refund = provider.request("/v2/refunds/" + refund_id).get("refund")
+        if not isinstance(refund, dict):
+            raise ValueError("Square refund missing")
+        if refund.get("id") != refund_id:
+            raise ValueError("Square refund mismatch")
+        if refund.get("status") != "COMPLETED":
+            return {"status": "refund_not_completed"}
+        ident = refund.get("payment_id")
+        if not isinstance(ident, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,255}", ident
+        ):
+            raise ValueError("Invalid Square payment")
+    payment = provider.request("/v2/payments/" + ident).get("payment")
+    if not isinstance(payment, dict):
+        raise ValueError("Square payment missing")
+    reference = payment.get("reference_id")
+    if not isinstance(reference, str):
+        raise ValueError("Square reference missing")
+    UUID(reference)
+    rows = lookup(reference)
+    if not rows:
+        return {"status": "unmatched"}
+    if len(rows) != 1:
+        raise ValueError("Ambiguous Square order")
+    row = rows[0]
+    if (
+        row.get("provider") != "square"
+        or row.get("id") != reference
+        or row.get("status") not in ("pending", "verified", "refunded")
+        or row.get("policy_version") != POLICY
+        or not row.get("policy_accepted_at")
+        or row.get("provider_order_id") not in (None, ident)
+        or event.get("merchant_id") != row.get("provider_merchant_id")
+    ):
+        raise ValueError("Square order mismatch")
+    if row["status"] == "refunded" and not refund_event:
+        return {"status": "already_refunded"}
+    location_id = row.get("provider_location_id")
+    if not isinstance(location_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,255}", location_id
+    ):
+        raise ValueError("Invalid stored Square location")
+    location = provider.request("/v2/locations/" + location_id).get("location")
+    order = SquareOrder(
+        reference,
+        row["user_id"],
+        ident,
+        row["credits"],
+        row["amount_cents"],
+        location_id,
+        row["provider_merchant_id"],
+    )
+    if refund_event:
+        verified_refund = verify_full_refund(
+            order, refund_id, refund, payment, location
+        )
+        rpc(
+            "kishin_square_reconcile_refund",
+            {
+                "p_order": reference,
+                "p_payment": ident,
+                "p_refund": verified_refund["refund_id"],
+                "p_cents": verified_refund["amount_cents"],
+            },
+        )
+        return {"status": "refund_reconciled"}
+    verified = verify_payment(order, payment, location)
+    if row.get("provider_order_id") is None:
+        rpc(
+            "kishin_live_bind_order",
+            {
+                "p_user": order.user_id,
+                "p_request": reference,
+                "p_provider_order": ident,
+            },
+        )
+    rpc(
+        "kishin_live_settle",
+        {
+            "p_order": reference,
+            "p_provider_order": ident,
+            "p_capture": verified["capture_id"],
+            "p_cents": verified["amount_cents"],
+            "p_credits": verified["credits"],
+        },
+    )
+    return {"status": "reconciled"}
+
+
+def recover(uid, request_id, row, rpc):
+    """Settle an already bound completed payment while new sales are paused.
+
+    Args:
+        uid: Verified signed-in customer ID.
+        request_id: Local purchase UUID.
+        row: Server-fetched order scoped to uid.
+        rpc: Trusted server-only ledger callable.
+
+    Returns:
+        Reconciled live balance, without initiating any payment.
+
+    Raises:
+        ValueError: Order ownership, policy, or provider evidence is inconsistent.
+    """
+    UUID(uid)
+    UUID(request_id)
+    if (
+        not isinstance(row, dict)
+        or row.get("id") != request_id
+        or row.get("user_id") != uid
+        or row.get("provider") != "square"
+        or row.get("status") not in ("pending", "verified")
+        or row.get("policy_version") != POLICY
+        or not row.get("policy_accepted_at")
+    ):
+        raise ValueError("Square recovery order mismatch")
+    ident, location_id = row.get("provider_order_id"), row.get("provider_location_id")
+    for value in (ident, location_id):
+        if not isinstance(value, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,255}", value
+        ):
+            raise ValueError("Invalid stored Square identifier")
+    order = SquareOrder(
+        request_id,
+        uid,
+        ident,
+        row["credits"],
+        row["amount_cents"],
+        location_id,
+        row["provider_merchant_id"],
+    )
+    location = provider.request("/v2/locations/" + location_id).get("location")
+    verified = verify_payment(
+        order, provider.request("/v2/payments/" + ident).get("payment"), location
+    )
+    balance = rpc(
+        "kishin_live_settle",
+        {
+            "p_order": request_id,
+            "p_provider_order": ident,
+            "p_capture": verified["capture_id"],
+            "p_cents": verified["amount_cents"],
+            "p_credits": verified["credits"],
+        },
+    )
+    return {"order": request_id, "live_balance": balance}
