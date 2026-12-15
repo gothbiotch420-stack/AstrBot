@@ -726,6 +726,12 @@ class Preview(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=="/health":return self.reply(200,b"OK","text/plain")
         if urlsplit(self.path).path=="/.well-known/apple-developer-merchantid-domain-association":
             return self.reply(200,(ROOT / "apple-developer-merchantid-domain-association").read_bytes(),"application/octet-stream",download=True)
+        if urlsplit(self.path).path == "/square-wallet.js":
+            return self.reply(
+                200,
+                (ROOT / "square-wallet.js").read_bytes(),
+                "application/javascript; charset=utf-8",
+            )
         page_path=urlsplit(self.path).path
         if page_path=="/policies":return self.reply(200,(ROOT / "customer-policies.html").read_bytes())
         if page_path not in ("/","/owner","/auth/callback"):return self.reply(404,b"Not found","text/plain")
@@ -1360,12 +1366,12 @@ class Preview(BaseHTTPRequestHandler):
                 from square_checkout_service import pay as square_pay,recover as square_recover
                 from square_live_adapter import ready as square_ready
                 enabled_square=square_ready() and not moderation(uid)["checkout"] and not moderation(uid)["account"]
-                if a=="live_square_status":return self.js(200,{"enabled":enabled_square})
+                if a=="live_square_status":return self.js(200,{"enabled":enabled_square,**({"application_id":os.getenv("SQUARE_LIVE_APPLICATION_ID",""),"location_id":os.getenv("SQUARE_LIVE_LOCATION_ID","")} if enabled_square else {})})
                 if a=="live_square_pay" and not enabled_square:return self.js(503,{"error":"Square live checkout is not available"})
                 request_id=d.get("request_id")
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid order request"})
                 if a=="live_square_pay":
-                    return self.js(200,square_pay(uid,request_id,d.get("credits"),d.get("source"),credit_rpc,d.get("policy_version"),d.get("final_sale_ack")))
+                    return self.js(200,square_pay(uid,request_id,d.get("credits"),d.get("source"),credit_rpc,d.get("policy_version"),d.get("final_sale_ack"),d.get("verification_token")))
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&provider=eq.square&select=*&limit=1")
                 if not rows:return self.js(404,{"error":"Order not found"})
                 return self.js(200,square_recover(uid,request_id,rows[0],credit_rpc))

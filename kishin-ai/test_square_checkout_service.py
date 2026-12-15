@@ -155,6 +155,22 @@ class SquareFlow(unittest.TestCase):
         self.assertEqual(body["reference_id"], REF)
         self.assertEqual(body["amount_money"], {"amount": 499, "currency": "USD"})
 
+    def test_buyer_verification_is_forwarded_without_becoming_ledger_data(self):
+        self.pay(verification_token="fixture-verification-token")
+        body = next(
+            c.args[2]
+            for c in self.request.call_args_list
+            if len(c.args) > 1 and c.args[1] == "POST"
+        )
+        self.assertEqual(body["verification_token"], "fixture-verification-token")
+        self.assertNotIn("fixture-verification-token", str(self.rpc.call_args_list))
+
+    def test_invalid_verification_token_never_reserves(self):
+        with self.assertRaises(ValueError):
+            self.pay(verification_token=True)
+        self.rpc.assert_not_called()
+        self.request.assert_not_called()
+
     def test_bound_retry_never_initiates_second_charge(self):
         self.pay()
         self.request.reset_mock()

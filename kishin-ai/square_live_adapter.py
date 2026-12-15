@@ -11,25 +11,30 @@ API_VERSION = "2026-11-18"
 
 def ready():
     """Return whether explicit release approvals and production credentials exist."""
-    return all(
-        os.getenv(key) == "yes"
-        for key in (
-            "KISHIN_LIVE_CHECKOUT",
-            "KISHIN_SQUARE_APPROVED",
-            "KISHIN_CAPACITY_APPROVED",
-            "KISHIN_REFUND_POLICY_APPROVED",
-            "KISHIN_LIVE_FULFILLMENT_APPROVED",
-            "KISHIN_LIVE_WEBHOOK_RECONCILIATION_APPROVED",
+    return (
+        all(
+            os.getenv(key) == "yes"
+            for key in (
+                "KISHIN_LIVE_CHECKOUT",
+                "KISHIN_SQUARE_APPROVED",
+                "KISHIN_CAPACITY_APPROVED",
+                "KISHIN_REFUND_POLICY_APPROVED",
+                "KISHIN_LIVE_FULFILLMENT_APPROVED",
+                "KISHIN_LIVE_WEBHOOK_RECONCILIATION_APPROVED",
+            )
         )
-    ) and all(
-        os.getenv(key)
-        for key in (
-            "SQUARE_LIVE_ACCESS_TOKEN",
-            "SQUARE_LIVE_LOCATION_ID",
-            "SQUARE_LIVE_MERCHANT_ID",
-            "SQUARE_LIVE_WEBHOOK_SIGNATURE_KEY",
-            "SQUARE_LIVE_WEBHOOK_URL",
+        and all(
+            os.getenv(key)
+            for key in (
+                "SQUARE_LIVE_APPLICATION_ID",
+                "SQUARE_LIVE_ACCESS_TOKEN",
+                "SQUARE_LIVE_LOCATION_ID",
+                "SQUARE_LIVE_MERCHANT_ID",
+                "SQUARE_LIVE_WEBHOOK_SIGNATURE_KEY",
+                "SQUARE_LIVE_WEBHOOK_URL",
+            )
         )
+        and not os.getenv("SQUARE_LIVE_APPLICATION_ID", "").startswith("sandbox-")
     )
 
 

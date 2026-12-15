@@ -1,6 +1,6 @@
 # Square production integration candidate
 
-This code is not enabled for sales. It implements backend payment reservation, receipt verification, recovery, and full-refund reconciliation. The production wallet interface, merchant eligibility, credentials, domain registration, provider webhook delivery, concurrent PostgreSQL testing, and real account flows still need verification.
+This code is not enabled for sales. It implements backend payment reservation, receipt verification, recovery, full-refund reconciliation, and a customer wallet interface tested with a mocked SDK. Merchant eligibility, credentials, domain registration, real wallet behavior, provider webhook delivery, concurrent PostgreSQL testing, and real account flows still need verification.
 
 ## Database
 
@@ -14,6 +14,7 @@ Sandbox variables remain separate from the following new variables. No actual va
 
 | Variable | Purpose |
 | --- | --- |
+| SQUARE_LIVE_APPLICATION_ID | Public production Web Payments SDK application ID, without a sandbox prefix |
 | SQUARE_LIVE_ACCESS_TOKEN | Server-only production Payments Read/Write and Locations Read access |
 | SQUARE_LIVE_LOCATION_ID | Production seller location |
 | SQUARE_LIVE_MERCHANT_ID | Expected seller identity |
@@ -22,7 +23,9 @@ Sandbox variables remain separate from the following new variables. No actual va
 
 New payment creation stays unavailable unless KISHIN_LIVE_CHECKOUT, KISHIN_SQUARE_APPROVED, KISHIN_CAPACITY_APPROVED, KISHIN_REFUND_POLICY_APPROVED, KISHIN_LIVE_FULFILLMENT_APPROVED, and KISHIN_LIVE_WEBHOOK_RECONCILIATION_APPROVED are all explicitly approved. Keep them disabled until each required integration and launch check passes. Setting credentials alone does not activate sales.
 
-The future wallet interface also needs the production application ID and Apple Pay domain registration. Sandbox and production Square SDKs must remain separated. The backend has not established Apple Pay or Cash App Pay browser eligibility or buyer verification.
+The customer interface loads the production SDK only after sign-in, policy acknowledgment, and an enabled server response. Apple Pay tokenization runs directly from the click handler and passes its buyer-verification token to the backend transiently. Cash App Pay uses the prepared request UUID as its reference. Production Apple Pay domain registration is still required. Sandbox wallets remain on the owner page, separate from customer production wallets. Mocked tests do not establish real browser eligibility or provider acceptance.
+
+Pending Square requests are scoped to the customer in session storage. Only the request ID, package, customer ID and submission state are retained. Unverified submissions offer read-only recovery instead of starting a second purchase. A prepared wallet can be cancelled before submission. A failed or declined submission still requires resolution before a new purchase; safe terminal-failure recovery and abandoned-order handling remain launch blockers. No payment or buyer-verification tokens are saved in browser storage.
 
 ## Server routes
 

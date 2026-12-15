@@ -2,7 +2,9 @@
 
 Run `npm ci --ignore-scripts` and `npm test` in this directory with Node.js 24. On the configured Mac, `DatabaseTests.command` at the repository root runs the installed test harness.
 
-Every suite gets a new in-memory PGlite database. The runner has no production URL, credentials, network client, or payment SDK. It executes the repository's SQL against synthetic users and verifies that user rows and model-attempt rows are absent after rollback. PGlite is pinned in package.json and package-lock.json.
+The wallet tests use a mocked SDK and API to verify consent, account changes, duplicate callbacks, transient payment tokens and pending-payment recovery. They do not contact Square or prove that a real wallet is eligible on a device.
+
+Every SQL suite gets a new in-memory PGlite database. The runner has no production URL, credentials, network client, or payment SDK. It executes the repository's SQL against synthetic users and verifies that user rows and model-attempt rows are absent after rollback. PGlite is pinned in package.json and package-lock.json.
 
 The base fixture was assembled from read-only schema metadata for the existing customer tables and two existing credit functions. The closure fixture contains the existing closure routines and restrictive account-closure policies. Neither fixture contains customer records or secrets. These are test fixtures, not migrations or backups. Do not apply them to Supabase.
 

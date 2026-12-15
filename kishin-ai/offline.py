@@ -1,6 +1,7 @@
 """Local UI preview with no external services."""
 
 import os
+import re
 import runpy
 import sys
 from http.server import HTTPServer
@@ -27,13 +28,28 @@ if __name__ == "__main__":
 
         def do_GET(self):
             if self.path == "/":
-                return self.reply(200, app["PAGE"].encode())
-            if self.path in ("/health", "/policies"):
+                page = app["PAGE"]
+                for section in ("NAV", "PANEL", "WALLETS", "REGISTRATION"):
+                    page = re.sub(
+                        r"<!-- OWNER_"
+                        + section
+                        + r"_START -->.*?<!-- OWNER_"
+                        + section
+                        + r"_END -->",
+                        "",
+                        page,
+                        flags=re.S,
+                    )
+                return self.reply(200, page.encode())
+            if self.path in ("/health", "/policies", "/square-wallet.js"):
                 return super().do_GET()
             self.send_error(404)
 
         def do_POST(self):
-            self.send_error(403, "Offline preview")
+            self.js(
+                403,
+                {"error": "Offline preview. Sign-in, chat and payments are disabled."},
+            )
 
     with HTTPServer(("127.0.0.1", 8765), Local) as server:
         print("http://127.0.0.1:8765", flush=True)

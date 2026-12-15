@@ -21,7 +21,16 @@ from square_verification import (
 POLICY = "2026-12-11-final-sale"
 
 
-def pay(uid, request_id, credits, source, rpc, policy_version, policy_ack):
+def pay(
+    uid,
+    request_id,
+    credits,
+    source,
+    rpc,
+    policy_version,
+    policy_ack,
+    verification_token=None,
+):
     """Reserve an owned intent before a gated, idempotent Square payment.
 
     Args:
@@ -32,6 +41,7 @@ def pay(uid, request_id, credits, source, rpc, policy_version, policy_ack):
         rpc: Trusted server-only ledger RPC callable.
         policy_version: Version explicitly acknowledged by the buyer.
         policy_ack: Explicit boolean acceptance supplied by the customer.
+        verification_token: Optional buyer verification token from Square.
 
     Returns:
         Local order ID and the settled live balance.
@@ -54,6 +64,11 @@ def pay(uid, request_id, credits, source, rpc, policy_version, policy_ack):
         or source.strip().upper() in ("CASH", "EXTERNAL")
     ):
         raise ValueError("Invalid payment token")
+    if verification_token is not None and (
+        not isinstance(verification_token, str)
+        or not 1 <= len(verification_token) <= 4096
+    ):
+        raise ValueError("Invalid buyer verification token")
     merchant = os.environ["SQUARE_LIVE_MERCHANT_ID"]
     location_id = os.environ["SQUARE_LIVE_LOCATION_ID"]
     row = rpc(
@@ -94,10 +109,16 @@ def pay(uid, request_id, credits, source, rpc, policy_version, policy_ack):
     if not ident:
         if row["status"] != "pending" or location.get("status") != "ACTIVE":
             raise ValueError("Square order is not payable")
+        extra = (
+            {"verification_token": verification_token}
+            if verification_token is not None
+            else {}
+        )
         created = provider.request(
             "/v2/payments",
             "POST",
             {
+                **extra,
                 "source_id": source,
                 "idempotency_key": request_id,
                 "reference_id": request_id,

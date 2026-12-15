@@ -3,6 +3,7 @@
 import ast
 import io
 import json
+import os
 import re
 import time
 import unittest
@@ -36,6 +37,7 @@ class Authorization(unittest.TestCase):
         )
         self.ns = {
             "MODEL_ATTEMPT_LIMIT": 20,
+            "os": os,
             "json": json,
             "time": time,
             "RECOVERY_ATTEMPTS": [],
@@ -258,3 +260,31 @@ class Authorization(unittest.TestCase):
         query = self.ns["persona_read"].call_args.args[0]
         self.assertIn("user_id=eq." + UID, query)
         self.assertIn("provider=eq.square", query)
+
+    def test_enabled_square_status_exposes_only_public_configuration(self):
+        import square_live_adapter
+
+        self.ns["moderation"] = Mock(return_value={"checkout": False, "account": False})
+        with (
+            patch.object(square_live_adapter, "ready", return_value=True),
+            patch.dict(
+                square_live_adapter.os.environ,
+                {
+                    "SQUARE_LIVE_APPLICATION_ID": "sq0idp-fixture",
+                    "SQUARE_LIVE_LOCATION_ID": "LOCATION123",
+                    "SQUARE_LIVE_ACCESS_TOKEN": "fixture-private-token",
+                },
+                clear=True,
+            ),
+        ):
+            status, data = self.call("live_square_status", token="fixture")
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                data,
+                {
+                    "enabled": True,
+                    "application_id": "sq0idp-fixture",
+                    "location_id": "LOCATION123",
+                },
+            )
+            self.assertNotIn("fixture-private-token", json.dumps(data))

@@ -8,4 +8,5 @@ if [[ ! -x "$kishin_node" ]]; then
   print 'Node.js is required to run the database tests.'
   exit 1
 fi
+"$kishin_node" --test kishin-ai/database-tests/test-square-wallet.mjs || exit $?
 exec "$kishin_node" kishin-ai/database-tests/run.mjs

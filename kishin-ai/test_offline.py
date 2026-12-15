@@ -15,7 +15,7 @@ class OfflineTest(unittest.TestCase):
             return io.BytesIO(self.request)
         def sendall(self, data):
             self.result += bytes(data)
-    for route, status in [('GET /',200), ('GET /health',200), ('GET /policies',200), ('POST /checkout',403)]:
+    for route, status in [('GET /',200), ('GET /health',200), ('GET /policies',200), ('GET /square-wallet.js',200), ('POST /checkout',403)]:
         req = Request()
         req.request = (route + ' HTTP/1.0\\r\\n\\r\\n').encode()
         req.result = b''
@@ -23,7 +23,9 @@ class OfflineTest(unittest.TestCase):
         assert int(req.result.split()[1]) == status
         assert b'Content-Security-Policy' in req.result
         if route == 'GET /':
-            assert app['PAGE'].encode() in req.result
+            assert b'KISHIN AI' in req.result
+            assert b'Owner controls' not in req.result
+            assert b'/square-wallet.js' in req.result
 """
         subprocess.run(
             [sys.executable, "-"],
