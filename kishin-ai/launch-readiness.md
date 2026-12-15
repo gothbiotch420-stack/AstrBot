@@ -108,3 +108,11 @@ Read-only Square recovery now distinguishes independently verified FAILED and CA
 The browser clears its pending marker only for a terminal response matching its request UUID, destroys old widgets and permits a fresh prepared intent. Unknown, pending, malformed or mismatched responses retain the pending payment. No cancellation, refund, charging endpoint or database migration was added. Unknown unbound outcomes, provider integration checks and the other documented launch gates remain incomplete. No production settings or data were changed.
 
 Verification passed with 151 Python tests on both Python 3.12 and Python 3.15, 15 mocked wallet/JavaScript tests, and the existing eight disposable SQL suites. Ruff passes on all four changed Python modules. These are local tests, not production payment evidence.
+
+## Square console inspection on December 15, 2026
+
+After the user privately signed in, the existing KISHIN AI application and its production credentials section were visible. The access token remained masked and was not copied, replaced or transmitted. A production main location was listed. This does not establish approval for the actual AI companion service.
+
+In Production mode, Apple Pay Web showed no registered domains, and Webhook subscriptions showed no existing subscriptions. The live HTTPS domain-association URL returned HTTP 200 with 9,098 bytes, exactly matching the repository file (SHA-256 f092f3f0d8dc78157f2470440f9c3417483482e1ba8d260c4a8c0e1fc9a92591). That verifies file availability, not Apple's domain approval or agreement acceptance. Registration awaits explicit user confirmation because it accepts Apple's Web Merchant Terms and authorizes a production payment domain.
+
+No domain, webhook subscription, credential, seller setting, service plan or checkout switch was changed during this inspection. Production webhooks must wait for a verified deployed handler and protected signing-key configuration. Documentation: https://developer.squareup.com/docs/web-payments/apple-pay and https://developer.apple.com/apple-pay/terms/apple-pay-web/.
