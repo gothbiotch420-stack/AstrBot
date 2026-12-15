@@ -1293,7 +1293,8 @@ class Preview(BaseHTTPRequestHandler):
                 return self.js(200,{"paused":moderate("global","all",a=="pause")})
             if a in ("register","recover"):
                 # Private preview: registration remains owner-only; recovery is available to existing customers.
-                if a=="register" and not self.authorized():return self.js(403,{"error":"Registration testing is currently owner-only"})
+                if a == "register" and not self.authorized():
+                    return self.js(403, {"error": "Owner sign-in is required for private registration. Reload /owner, sign in again, then retry creating the test account."})
                 email=d.get("email","")
                 if not isinstance(email,str) or not 3<=len(email)<=254 or "@" not in email:return self.js(400,{"error":"Enter a valid email address"})
                 redirect="?redirect_to=https%3A%2F%2Fkishin-ai.onrender.com%2Fauth%2Fcallback"

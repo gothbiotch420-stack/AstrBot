@@ -79,7 +79,7 @@ class LaunchChecks(unittest.TestCase):
         # Static source checks, not browser or database integration tests.
         source = (ROOT / "start-preview.py").read_text()
         ast.parse(source)
-        self.assertIn('if a=="register" and not self.authorized()', source)
+        # Registration authorization is exercised by test_customer_authorization.
         self.assertIn('kishin_export_customer",{"p_user":uid}', source)
         self.assertIn('kishin_request_deletion",{"p_user":uid}', source)
         page = (ROOT / "customer-preview.html").read_text()

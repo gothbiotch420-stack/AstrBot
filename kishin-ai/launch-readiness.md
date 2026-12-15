@@ -92,3 +92,11 @@ The offline customer preview now matches the server's owner-panel stripping and 
 The wallet tests use a mocked SDK and API. Real wallet authorization, provider callbacks, terminal-failure/abandoned-order recovery, partial refunds, production Venmo, concurrent PostgreSQL testing, email confirmation/recovery, and measured inference capacity still require completion. Production deployment, database schema, customer records, prices, service plans, and checkout switches were not changed. The application is not approved for commercial checkout.
 
 Verification passed with 143 Python tests on Python 3.12 and Python 3.15, 13 wallet/JavaScript tests, and eight disposable SQL suites. Ruff passes on the six changed formatted Python modules. The legacy start-preview.py retains its 430 pre-existing Ruff findings; this change adds none. No container build or real payment was performed.
+
+## Controlled account browser checks on December 15, 2026
+
+The user-controlled test email has one Auth account with email confirmation recorded. A registration submission returned the generic success message, but that alone does not establish a newly created identity. An earlier attempt was rejected after owner authentication expired. The development candidate now gives explicit instructions to reload /owner and sign in again when private registration lacks owner authentication.
+
+After privately completing recovery and sign-in, the user-controlled account showed one preview credit. Its customer session restored after navigation from /owner to / and again after reload. The public page displayed no owner navigation. The memory preference saved as enabled, survived reload, and was restored to its original disabled state. No synthetic memory was added and no AI message was sent.
+
+The export action reported 'Your data export is ready' without a browser console error. Browser automation could not capture the download event, so downloaded-file contents and delivery remain unverified. Public Credits showed private testing only, with no live checkout controls. The account was left signed in. No account deletion, payment, credit debit, production deployment or schema change was performed. The reset email and new password were handled privately by the user; old-session revocation and a second browser identity remain unverified.
