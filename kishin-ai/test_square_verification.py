@@ -59,6 +59,25 @@ class SquareEvidence(unittest.TestCase):
                         self.order, {**self.payment, key: value}, self.location
                     )
 
+    def test_terminal_evidence_never_contains_settlement_fields(self):
+        for status in ("FAILED", "CANCELED"):
+            payment = {**self.payment, "status": status}
+            with self.assertRaises(ValueError):
+                verify_payment(self.order, payment, self.location)
+            self.assertEqual(
+                verify_payment(
+                    self.order, payment, self.location, required_status=status
+                ),
+                {"payment_status": status.lower()},
+            )
+
+    def test_expected_status_must_be_terminal_and_match_provider(self):
+        for expected in ("FAILED", "CANCELED", "PENDING", "APPROVED", None):
+            with self.subTest(expected=expected), self.assertRaises(ValueError):
+                verify_payment(
+                    self.order, self.payment, self.location, required_status=expected
+                )
+
     def test_wrong_merchant(self):
         with self.assertRaises(ValueError):
             verify_payment(

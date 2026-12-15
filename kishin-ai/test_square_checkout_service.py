@@ -242,6 +242,75 @@ class SquareFlow(unittest.TestCase):
         self.request.assert_not_called()
         self.rpc.assert_not_called()
 
+    def test_terminal_recovery_allows_new_purchase_without_charging_or_crediting(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        self.ready.return_value = False
+        for status in ("FAILED", "CANCELED"):
+            self.payment["status"] = status
+            result = svc.recover(UID, REF, self.row, self.rpc)
+            self.assertEqual(
+                result,
+                {
+                    "order": REF,
+                    "payment_status": status.lower(),
+                    "retry_allowed": True,
+                },
+            )
+        self.rpc.assert_not_called()
+        self.assertTrue(all(not op.startswith("POST ") for op in self.operations))
+
+    def test_nonterminal_recovery_does_not_unlock_retry(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        for status in ("PENDING", "APPROVED", "unknown"):
+            self.payment["status"] = status
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                svc.recover(UID, REF, self.row, self.rpc)
+        self.rpc.assert_not_called()
+
+    def test_missing_payment_identifier_keeps_the_outcome_unknown(self):
+        with self.assertRaisesRegex(RuntimeError, "not yet known"):
+            svc.recover(UID, REF, self.row, self.rpc)
+        self.request.assert_not_called()
+        self.rpc.assert_not_called()
+
+    def test_terminal_recovery_still_checks_order_amount_and_merchant(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        self.payment["status"] = "FAILED"
+        for field, value in (
+            ("reference_id", OTHER),
+            ("id", "OTHERPAYMENT"),
+            ("location_id", "OTHERLOCATION"),
+            ("amount_money", {"currency": "USD", "amount": 998}),
+        ):
+            old = self.payment[field]
+            self.payment[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                svc.recover(UID, REF, self.row, self.rpc)
+            self.payment[field] = old
+        self.location["merchant_id"] = "OTHER"
+        with self.assertRaises(ValueError):
+            svc.recover(UID, REF, self.row, self.rpc)
+        self.rpc.assert_not_called()
+
+    def test_terminal_provider_status_cannot_clear_a_settled_order(self):
+        self.row.update(provider_order_id="PAYMENT123", status="verified")
+        self.payment["status"] = "CANCELED"
+        with self.assertRaises(ValueError):
+            svc.recover(UID, REF, self.row, self.rpc)
+        self.rpc.assert_not_called()
+
+    def test_failed_payment_webhook_binds_for_readonly_recovery_without_credits(self):
+        self.payment["status"] = "FAILED"
+        body, signature = self.notification()
+        for _ in range(2):
+            self.assertEqual(
+                svc.reconcile(body, signature, lambda ref: [self.row.copy()], self.rpc),
+                {"status": "payment_failed"},
+            )
+        self.assertEqual(self.row["provider_order_id"], "PAYMENT123")
+        self.assertEqual(self.operations.count("kishin_live_bind_order"), 1)
+        self.assertNotIn("kishin_live_settle", self.operations)
+
     def test_webhook_recovers_payment_after_unbound_timeout(self):
         body, signature = self.notification()
         self.ready.return_value = False

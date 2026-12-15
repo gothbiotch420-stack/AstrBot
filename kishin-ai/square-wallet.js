@@ -171,6 +171,15 @@
       this.render();
       try {
         const response = await this.api('live_square_recover', {request_id: pending.request_id});
+        if (response.order === pending.request_id && response.retry_allowed === true &&
+            ['failed', 'canceled'].includes(response.payment_status)) {
+          this.storage.removeItem(this.key(account.user));
+          if (this.getAccount().user === account.user) {
+            await this.reset();
+            this.message('Payment was ' + response.payment_status + '. No credits were purchased. You can try again when checkout is available.');
+          }
+          return;
+        }
         if (!Number.isInteger(response.live_balance) || response.live_balance < 0) throw Error('Payment verification is pending.');
         this.storage.removeItem(this.key(account.user));
         if (this.getAccount().user === account.user) {

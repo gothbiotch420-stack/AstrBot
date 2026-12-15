@@ -27,20 +27,24 @@ class SquareOrder:
     merchant_id: str
 
 
-def verify_payment(order, payment, location):
+def verify_payment(order, payment, location, *, required_status="COMPLETED"):
     """Validate server-fetched payment and location against a stored order.
 
     Args:
         order: Immutable order bound to an authenticated customer before payment.
         payment: Payment object retrieved from Square by the server.
         location: Location object retrieved from Square by the server.
+        required_status: Exact expected status. Only completed payments return
+            settlement fields; FAILED and CANCELED return a terminal marker.
 
     Returns:
-        Verified identifiers and credit amount for later ledger reconciliation.
+        Settlement fields for completion, or a terminal status without credits.
 
     Raises:
         ValueError: Stored order or provider evidence does not match.
     """
+    if required_status not in ("COMPLETED", "FAILED", "CANCELED"):
+        raise ValueError("Invalid expected Square status")
     if not isinstance(order, SquareOrder):
         raise ValueError("Invalid stored Square order")
     UUID(order.reference)
@@ -70,9 +74,9 @@ def verify_payment(order, payment, location):
         raise ValueError("Square order mismatch")
     if (
         payment.get("location_id") != order.location_id
-        or payment.get("status") != "COMPLETED"
+        or payment.get("status") != required_status
     ):
-        raise ValueError("Square payment not completed for expected location")
+        raise ValueError("Square payment status or location mismatch")
     if payment.get("source_type") not in ("CARD", "WALLET"):
         raise ValueError("Unverified payment source")
     if payment.get("is_offline_payment") is True:
@@ -97,6 +101,8 @@ def verify_payment(order, payment, location):
             raise ValueError("Square refunded payment not eligible")
     if payment.get("refund_ids"):
         raise ValueError("Square refund requires reconciliation")
+    if required_status != "COMPLETED":
+        return {"payment_status": required_status.lower()}
     return {
         "provider": "square",
         "reference": order.reference,

@@ -265,7 +265,15 @@ def reconcile(raw_body, signature, lookup, rpc):
             },
         )
         return {"status": "refund_reconciled"}
-    verified = verify_payment(order, payment, location)
+    terminal = payment.get("status") in ("FAILED", "CANCELED")
+    if terminal and row["status"] != "pending":
+        raise ValueError("Square terminal status conflicts with settled order")
+    verified = verify_payment(
+        order,
+        payment,
+        location,
+        required_status=payment["status"] if terminal else "COMPLETED",
+    )
     if row.get("provider_order_id") is None:
         rpc(
             "kishin_live_bind_order",
@@ -275,6 +283,8 @@ def reconcile(raw_body, signature, lookup, rpc):
                 "p_provider_order": ident,
             },
         )
+    if terminal:
+        return {"status": "payment_" + verified["payment_status"]}
     rpc(
         "kishin_live_settle",
         {
@@ -289,7 +299,7 @@ def reconcile(raw_body, signature, lookup, rpc):
 
 
 def recover(uid, request_id, row, rpc):
-    """Settle an already bound completed payment while new sales are paused.
+    """Check an already bound payment while new sales are paused.
 
     Args:
         uid: Verified signed-in customer ID.
@@ -298,10 +308,12 @@ def recover(uid, request_id, row, rpc):
         rpc: Trusted server-only ledger callable.
 
     Returns:
-        Reconciled live balance, without initiating any payment.
+        Reconciled live balance or a verified terminal status permitting retry.
+        Never initiates a payment or cancels a provider authorization.
 
     Raises:
         ValueError: Order ownership, policy, or provider evidence is inconsistent.
+        RuntimeError: No provider payment ID is available to verify the outcome.
     """
     UUID(uid)
     UUID(request_id)
@@ -316,6 +328,10 @@ def recover(uid, request_id, row, rpc):
     ):
         raise ValueError("Square recovery order mismatch")
     ident, location_id = row.get("provider_order_id"), row.get("provider_location_id")
+    if ident is None:
+        raise RuntimeError(
+            "Payment outcome is not yet known. Check again later before making another purchase."
+        )
     for value in (ident, location_id):
         if not isinstance(value, str) or not re.fullmatch(
             r"[A-Za-z0-9_-]{1,255}", value
@@ -331,9 +347,15 @@ def recover(uid, request_id, row, rpc):
         row["provider_merchant_id"],
     )
     location = provider.request("/v2/locations/" + location_id).get("location")
-    verified = verify_payment(
-        order, provider.request("/v2/payments/" + ident).get("payment"), location
-    )
+    payment = provider.request("/v2/payments/" + ident).get("payment")
+    if isinstance(payment, dict) and payment.get("status") in ("FAILED", "CANCELED"):
+        if row["status"] != "pending":
+            raise ValueError("Square terminal status conflicts with settled order")
+        terminal = verify_payment(
+            order, payment, location, required_status=payment["status"]
+        )
+        return {"order": request_id, **terminal, "retry_allowed": True}
+    verified = verify_payment(order, payment, location)
     balance = rpc(
         "kishin_live_settle",
         {

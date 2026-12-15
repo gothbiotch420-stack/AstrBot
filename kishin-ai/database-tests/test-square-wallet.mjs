@@ -24,7 +24,7 @@ function fixture() {
       if (f.failPayment) throw Error('connection dropped');
       return {live_balance: 25};
     }
-    if (action === 'live_square_recover') return {live_balance: 25};
+    if (action === 'live_square_recover') return f.recoveryResult || {live_balance: 25};
     throw Error('Unexpected API action');
   };
   f.wallet = new SquareWallet({api, storage, elements, getAccount: () => context.account, getPackage: () => context.credits,
@@ -89,6 +89,38 @@ test('unverified payments survive reload and recover without another charge', as
   assert.equal(f.calls.filter(call => call.action === 'live_square_pay').length, before);
   assert.equal(f.wallet.pending(), null);
   assert.equal(f.settled, 1);
+});
+
+test('verified terminal recovery unlocks a fresh purchase without a charge', async () => {
+  for (const status of ['failed', 'canceled']) {
+    const f = fixture(); await f.wallet.load(); f.failPayment = true;
+    await f.cash.listener({detail: {tokenResult: {status: 'OK', token: 'fixture-token'}}});
+    const pending = f.wallet.pending();
+    f.recoveryResult = {order: pending.request_id, payment_status: status, retry_allowed: true};
+    const before = f.calls.filter(call => call.action === 'live_square_pay').length;
+    await f.wallet.recover();
+    assert.equal(f.wallet.pending(), null);
+    assert.equal(f.settled, 0);
+    assert.match(f.elements.status.textContent, /No credits were purchased/);
+    await f.wallet.load();
+    assert.notEqual(f.wallet.pending().request_id, pending.request_id);
+    assert.equal(f.calls.filter(call => call.action === 'live_square_pay').length, before);
+  }
+});
+
+test('incomplete or mismatched failure responses retain the pending payment', async () => {
+  for (const result of [
+    {payment_status: 'failed', retry_allowed: true},
+    {order: 'wrong-order', payment_status: 'canceled', retry_allowed: true},
+    {payment_status: 'pending', retry_allowed: true},
+    {payment_status: 'failed', retry_allowed: false},
+  ]) {
+    const f = fixture(); await f.wallet.load(); f.failPayment = true;
+    await f.cash.listener({detail: {tokenResult: {status: 'OK', token: 'fixture-token'}}});
+    f.recoveryResult = result;
+    await assert.rejects(f.wallet.recover(), /verification is pending/);
+    assert.equal(f.wallet.pending().phase, 'submitted');
+  }
 });
 
 test('package and account changes invalidate old wallet results', async () => {

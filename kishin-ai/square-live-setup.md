@@ -25,7 +25,9 @@ New payment creation stays unavailable unless KISHIN_LIVE_CHECKOUT, KISHIN_SQUAR
 
 The customer interface loads the production SDK only after sign-in, policy acknowledgment, and an enabled server response. Apple Pay tokenization runs directly from the click handler and passes its buyer-verification token to the backend transiently. Cash App Pay uses the prepared request UUID as its reference. Production Apple Pay domain registration is still required. Sandbox wallets remain on the owner page, separate from customer production wallets. Mocked tests do not establish real browser eligibility or provider acceptance.
 
-Pending Square requests are scoped to the customer in session storage. Only the request ID, package, customer ID and submission state are retained. Unverified submissions offer read-only recovery instead of starting a second purchase. A prepared wallet can be cancelled before submission. A failed or declined submission still requires resolution before a new purchase; safe terminal-failure recovery and abandoned-order handling remain launch blockers. No payment or buyer-verification tokens are saved in browser storage.
+Pending Square requests are scoped to the customer in session storage. Only the request ID, package, customer ID and submission state are retained. Unverified submissions offer read-only recovery instead of starting a second purchase. A prepared wallet can be cancelled before submission. A bound payment with server-verified FAILED or CANCELED status can release the browser's pending request so the customer can prepare a fresh purchase. Completion, pending status, missing payment IDs and mismatched evidence cannot trigger that release. No payment or buyer-verification tokens are saved in browser storage.
+
+Signed failure/cancellation webhooks verify the same customer reference, payment, merchant, location and exact USD amounts before binding the provider ID. They create no credit event. The pending ledger intent remains reserved, and its bound ID prevents a retry from charging that intent again. Recovery does not void authorizations, send refunds, create payments or alter credit balances. Unknown outcomes with no bound provider ID still require a matching webhook or manual provider investigation. The cancel-by-idempotency-key endpoint has not been implemented or called.
 
 ## Server routes
 
@@ -40,3 +42,5 @@ Full refunds are reconciled against their original payment, merchant/location, U
 Run the Python suite and DatabaseTests.command. Provider transport is mocked by the Python tests. SQL tests run in an embedded single-connection database. These checks do not establish simultaneous-transaction safety, actual provider acceptance, production webhook delivery, or commercial readiness.
 
 Provider references include https://developer.squareup.com/reference/square/payments-api/create-payment, https://developer.squareup.com/reference/square/refunds-api/get-payment-refund, https://developer.squareup.com/docs/webhooks/step3validate, and https://developer.squareup.com/docs/web-payments/apple-pay.
+
+Terminal status definitions and the distinction between completed, canceled, failed and pending payments are documented at https://developer.squareup.com/reference/square/objects/Payment.

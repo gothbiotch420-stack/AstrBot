@@ -100,3 +100,11 @@ The user-controlled test email has one Auth account with email confirmation reco
 After privately completing recovery and sign-in, the user-controlled account showed one preview credit. Its customer session restored after navigation from /owner to / and again after reload. The public page displayed no owner navigation. The memory preference saved as enabled, survived reload, and was restored to its original disabled state. No synthetic memory was added and no AI message was sent.
 
 The export action reported 'Your data export is ready' without a browser console error. Browser automation could not capture the download event, so downloaded-file contents and delivery remain unverified. Public Credits showed private testing only, with no live checkout controls. The account was left signed in. No account deletion, payment, credit debit, production deployment or schema change was performed. The reset email and new password were handled privately by the user; old-session revocation and a second browser identity remain unverified.
+
+## Terminal payment recovery candidate
+
+Read-only Square recovery now distinguishes independently verified FAILED and CANCELED payments from unknown outcomes. Only a matching pending customer order with verified provider payment, merchant/location and exact USD package amounts receives an explicit terminal retry response. Terminal verification returns no settlement fields. A terminal provider status conflicting with a settled local order is rejected. Signed terminal webhooks bind a previously unknown provider ID without crediting the account; repeated callbacks remain harmless.
+
+The browser clears its pending marker only for a terminal response matching its request UUID, destroys old widgets and permits a fresh prepared intent. Unknown, pending, malformed or mismatched responses retain the pending payment. No cancellation, refund, charging endpoint or database migration was added. Unknown unbound outcomes, provider integration checks and the other documented launch gates remain incomplete. No production settings or data were changed.
+
+Verification passed with 151 Python tests on both Python 3.12 and Python 3.15, 15 mocked wallet/JavaScript tests, and the existing eight disposable SQL suites. Ruff passes on all four changed Python modules. These are local tests, not production payment evidence.
