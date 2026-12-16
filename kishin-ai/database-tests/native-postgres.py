@@ -27,8 +27,8 @@ parser.add_argument(
 ARGS = parser.parse_args()
 
 
-class ConcurrentLedger(unittest.TestCase):
-    provider = "square"
+class LedgerFixture(unittest.TestCase):
+    apply_candidate_migrations = True
 
     @classmethod
     def setUpClass(cls):
@@ -115,6 +115,10 @@ class ConcurrentLedger(unittest.TestCase):
             raise RuntimeError("The fixture server must not listen on TCP")
         cls.sql((ROOT / "base-schema.sql").read_text())
         for filename in json.loads((ROOT / "schema-files.json").read_text()):
+            if not cls.apply_candidate_migrations and filename.startswith(
+                "../supabase/migrations/"
+            ):
+                break
             cls.sql((ROOT.parent / filename).read_text())
 
     @classmethod
@@ -145,11 +149,12 @@ class ConcurrentLedger(unittest.TestCase):
         cls.temp.cleanup()
 
     @classmethod
-    def sql(cls, statement):
+    def sql(cls, statement, database="postgres"):
         """Run SQL only against the fixture's private Unix socket.
 
         Args:
             statement: Synthetic fixture SQL with no production identities.
+            database: Name of a database in the disposable cluster.
 
         Returns:
             Unaligned SQL output.
@@ -171,7 +176,7 @@ class ConcurrentLedger(unittest.TestCase):
                 "-U",
                 "kishin_fixture",
                 "-d",
-                "postgres",
+                database,
             ],
             input="set statement_timeout='10s'; set lock_timeout='5s';\n" + statement,
             text=True,
@@ -184,6 +189,10 @@ class ConcurrentLedger(unittest.TestCase):
                 result.returncode, "fixture psql", result.stdout, result.stderr
             )
         return result.stdout.strip()
+
+
+class ConcurrentLedger(LedgerFixture):
+    provider = "square"
 
     def setUp(self):
         self.user, self.order = str(uuid4()), str(uuid4())
@@ -554,6 +563,67 @@ class ConcurrentLedger(unittest.TestCase):
 
 class ConcurrentPayPalLedger(ConcurrentLedger):
     provider = "paypal"
+
+
+class RecoveryArchive(LedgerFixture):
+    apply_candidate_migrations = False
+
+    def test_restore_preserves_pre_release_data_and_permissions(self):
+        """Restore an archive of the old schema into a separate fixture database."""
+        self.sql((ROOT / "release-upgrade-fixture.sql").read_text() + "\ncommit;")
+        self.sql("create database kishin_recovery template template0;")
+        archive = self.directory / "kishin-recovery.dump"
+        connection = ["-h", str(self.socket), "-p", "55439", "-U", "kishin_fixture"]
+        for program, options in (
+            ("pg_dump", ["--format=custom", "--file", str(archive), "--dbname=postgres"]),
+            (
+                "pg_restore",
+                [
+                    "--exit-on-error",
+                    "--single-transaction",
+                    "--dbname=kishin_recovery",
+                    str(archive),
+                ],
+            ),
+        ):
+            result = subprocess.run(
+                [str(self.bin / program), *connection, *options],
+                capture_output=True,
+                text=True,
+                env=self.env,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        for table in (
+            "auth.users",
+            "public.customer_profiles",
+            "public.customer_memories",
+            "public.conversations",
+            "public.chat_messages",
+            "public.credit_balances",
+            "public.credit_ledger",
+            "public.kishin_live_checkout_orders",
+            "public.kishin_live_credit_balances",
+            "public.kishin_live_credit_events",
+            "public.kishin_live_refunds",
+        ):
+            with self.subTest(table=table):
+                query = f"select to_jsonb(t)::text from {table} t order by 1;"
+                source_rows = self.sql(query)
+                self.assertTrue(source_rows, f"Empty recovery fixture for {table}")
+                self.assertEqual(self.sql(query, "kishin_recovery"), source_rows)
+
+        self.assertEqual(
+            self.sql(
+                "select relrowsecurity from pg_class where oid='public.chat_messages'::regclass;"
+                "select has_function_privilege(role_name,"
+                "'public.kishin_live_record_refund(uuid,text,text,integer)','execute') "
+                "from unnest(array['anon','authenticated','service_role']) with ordinality as roles(role_name, position) order by position;",
+                "kishin_recovery",
+            ),
+            "t\nf\nf\nt",
+        )
 
 
 if __name__ == "__main__":
