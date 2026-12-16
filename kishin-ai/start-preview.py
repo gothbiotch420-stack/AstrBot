@@ -1373,8 +1373,8 @@ class Preview(BaseHTTPRequestHandler):
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&provider=eq.square&select=*&limit=1")
                 if not rows:return self.js(404,{"error":"Order not found"})
                 return self.js(200,square_recover(uid,request_id,rows[0],credit_rpc))
-            if a in ("live_checkout_status","live_checkout_create","live_checkout_capture"):
-                from live_checkout_service import release_ready,create,capture
+            if a in ("live_checkout_status","live_checkout_create","live_checkout_capture","live_checkout_resume"):
+                from live_checkout_service import release_ready,create,capture,resume
                 enabled_live=release_ready() and not moderation(uid)["checkout"] and not moderation(uid)["account"]
                 if a=="live_checkout_status":return self.js(200,{"enabled":enabled_live,"funding_sources":(["paypal","venmo"] if os.getenv("KISHIN_VENMO_APPROVED")=="yes" else ["paypal"]) if enabled_live else []})
                 if a=="live_checkout_create" and not enabled_live:return self.js(503,{"error":"Live checkout is not available"})
@@ -1385,6 +1385,7 @@ class Preview(BaseHTTPRequestHandler):
                     return self.js(200,create(uid,request_id,d.get("credits"),credit_rpc,d.get("funding_source","paypal")))
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&select=*&limit=1")
                 if not rows:return self.js(404,{"error":"Order not found"})
+                if a=="live_checkout_resume":return self.js(200,resume(uid,request_id,rows[0],credit_rpc,allow_approval=enabled_live))
                 balance=capture(uid,request_id,rows[0],credit_rpc,allow_new_capture=enabled_live)
                 return self.js(200,{"order":request_id,"live_balance":balance})
             if a=="state":

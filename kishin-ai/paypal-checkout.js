@@ -9,6 +9,7 @@
       this.busy = false;
       this.elements.pay.onclick = () => this.start().catch(e => this.message(e.message));
       this.elements.complete.onclick = () => this.complete().catch(e => this.message(e.message));
+      this.elements.resume.onclick = () => this.resume().catch(e => this.message(e.message));
       this.elements.method.onchange = () => this.render();
     }
     key(user) { return 'kishinPayPalPending:' + user; }
@@ -40,6 +41,8 @@
       this.elements.complete.hidden = !pending;
       this.elements.complete.disabled = this.busy || !signedIn;
       this.elements.complete.textContent = this.config.enabled ? 'Complete approved payment' : 'Check existing payment';
+      this.elements.resume.hidden = !pending;
+      this.elements.resume.disabled = this.busy || !signedIn || this.squarePending();
       this.elements.package.disabled = this.busy || !!pending || this.squarePending();
     }
     async start() {
@@ -64,6 +67,42 @@
         this.navigate(url.href);
       } catch (error) {
         throw Error('Purchase preparation is not verified. Resolve this pending payment before starting another. ' + error.message);
+      } finally { this.busy = false; this.render(); }
+    }
+    async resume() {
+      if (this.busy) return;
+      const account = this.getAccount(), pending = this.pending();
+      if (!account.token || !pending) throw Error('No pending payment for this account.');
+      if (this.squarePending()) throw Error('Resolve the existing wallet preparation first.');
+      this.busy = true; this.render();
+      try {
+        const result = await this.api('live_checkout_resume', {request_id: pending.request_id});
+        if (result.order !== pending.request_id) throw Error('Payment verification is pending.');
+        if (this.getAccount().user !== account.user || !this.getAccount().token)
+          throw Error('Account changed. Sign back in to check this payment.');
+        if (result.state === 'approval') {
+          if (!this.config.enabled || !this.hasConsent()) throw Error('Review the package and final-sale policy before resuming approval.');
+          const url = new URL(result.url);
+          if (url.protocol !== 'https:' || url.hostname !== 'www.paypal.com' || url.username || url.password ||
+              (url.port && url.port !== '443')) throw Error('Payment approval link could not be verified.');
+          this.navigate(url.href);
+        } else if (result.state === 'voided' && result.safe_to_retry === true) {
+          if ('live_balance' in result) throw Error('Payment verification is pending.');
+          this.storage.removeItem(this.key(account.user));
+          if (pending.legacy) this.storage.removeItem('kishinLiveRequest');
+          this.message('The previous payment was voided without a capture. You can choose a new purchase.');
+        } else if (result.state === 'completed' && Number.isInteger(result.live_balance) && result.live_balance >= 0) {
+          this.storage.removeItem(this.key(account.user));
+          if (pending.legacy) this.storage.removeItem('kishinLiveRequest');
+          this.message('Payment verified. Purchased credits: ' + result.live_balance);
+          await this.onSettled();
+        } else if (result.state === 'approved') {
+          this.message('Approval verified. Select Complete approved payment to finish this purchase.');
+        } else if (result.state === 'paused') {
+          this.message('This purchase is paused. Its pending payment is preserved.');
+        } else if (result.state === 'unresolved') {
+          this.message('The payment outcome is not yet verified. Contact support before trying another purchase.');
+        } else throw Error('Payment verification is pending.');
       } finally { this.busy = false; this.render(); }
     }
     async complete() {

@@ -109,6 +109,105 @@ def create(uid, request_id, credits, rpc, funding_source="paypal"):
     raise RuntimeError("Provider approval link unavailable")
 
 
+def resume(uid, request_id, row, rpc, allow_approval=False):
+    """Inspect an existing purchase without creating or capturing a payment.
+
+    Args:
+        uid: Authenticated customer UUID.
+        request_id: Existing local purchase-intent UUID.
+        row: Server-fetched order belonging to this customer.
+        rpc: Server-only reconciliation callable for completed payments.
+        allow_approval: Whether current release and account gates permit approval.
+
+    Returns:
+        Bound order identity and approval, completion, paused or terminal state.
+
+    Raises:
+        ValueError: Stored or provider purchase identity does not match.
+        RuntimeError: Outcome or approval link cannot be verified.
+    """
+    from live_checkout import money_cents
+
+    UUID(uid)
+    UUID(request_id)
+    merchant = os.environ["PAYPAL_LIVE_MERCHANT_ID"]
+    if (
+        row.get("id") != request_id
+        or row.get("user_id") != uid
+        or row.get("provider") != "paypal"
+        or row.get("status") not in ("pending", "verified", "refunded")
+        or row.get("policy_version") != "2026-12-11-final-sale"
+        or not row.get("policy_accepted_at")
+        or row.get("provider_merchant_id") not in (None, merchant)
+        or type(row.get("credits")) is not int
+        or PACKAGES.get(row["credits"]) != row.get("amount_cents")
+    ):
+        raise ValueError("Order mismatch")
+    ident = row.get("provider_order_id")
+    if ident is None:
+        # Absence of a binding does not establish absence of a remote payment.
+        return {"order": request_id, "state": "unresolved"}
+    if not isinstance(ident, str) or not re.fullmatch(r"[A-Z0-9]{1,36}", ident):
+        raise ValueError("Invalid provider order")
+    data = provider.request("/v2/checkout/orders/" + ident)
+    if data.get("id") != ident:
+        raise ValueError("Provider order mismatch")
+    units = data.get("purchase_units")
+    if not isinstance(units, list) or len(units) != 1:
+        raise ValueError("Unexpected purchase units")
+    unit = units[0]
+    if (
+        unit.get("custom_id") != request_id
+        or unit.get("reference_id") != str(row["credits"])
+        or unit.get("payee", {}).get("merchant_id") != merchant
+        or money_cents(unit.get("amount")) != row["amount_cents"]
+    ):
+        raise ValueError("Provider purchase mismatch")
+    state = data.get("status")
+    payments = unit.get("payments", {})
+    if state == "COMPLETED" or payments.get("captures") or payments.get("refunds"):
+        balance = capture(uid, request_id, row, rpc, allow_new_capture=False)
+        return {"order": request_id, "state": "completed", "live_balance": balance}
+    if (
+        row["status"] != "pending"
+        or row.get("capture_id")
+        or payments.get("authorizations")
+    ):
+        raise ValueError("Stored payment state conflicts with provider")
+    if state == "VOIDED":
+        return {"order": request_id, "state": "voided", "safe_to_retry": True}
+    if data.get("intent") != "CAPTURE":
+        raise ValueError("Unexpected payment intent")
+    if state not in ("CREATED", "SAVED", "APPROVED", "PAYER_ACTION_REQUIRED"):
+        raise RuntimeError("Payment outcome cannot be verified")
+    funding = row.get("paypal_funding_source")
+    available = (
+        allow_approval
+        and release_ready()
+        and (
+            funding == "paypal"
+            or (funding == "venmo" and os.getenv("KISHIN_VENMO_APPROVED") == "yes")
+        )
+    )
+    if not available:
+        return {"order": request_id, "state": "paused"}
+    if state == "APPROVED":
+        return {"order": request_id, "state": "approved"}
+    for link in data.get("links", []):
+        if link.get("rel") not in ("approve", "payer-action"):
+            continue
+        url = urlsplit(link.get("href", ""))
+        if (
+            url.scheme == "https"
+            and url.hostname == "www.paypal.com"
+            and not url.username
+            and not url.password
+            and url.port in (None, 443)
+        ):
+            return {"order": request_id, "state": "approval", "url": url.geturl()}
+    raise RuntimeError("Payment approval link unavailable")
+
+
 def capture(uid, request_id, row, rpc, allow_new_capture=True):
     from live_checkout import verify_capture
 
@@ -152,7 +251,15 @@ def capture(uid, request_id, row, rpc, allow_new_capture=True):
         from paypal_refunds import reconcile
 
         return reconcile(row, rpc)["live_balance"]
-    if allow_new_capture and release_ready() and row["status"] == "pending":
+    if (
+        allow_new_capture
+        and release_ready()
+        and row["status"] == "pending"
+        and (
+            row.get("paypal_funding_source") != "venmo"
+            or os.getenv("KISHIN_VENMO_APPROVED") == "yes"
+        )
+    ):
         result = provider.capture_order(order)
     else:
         # Pausing sales must not strand a completed payment. A GET can verify
