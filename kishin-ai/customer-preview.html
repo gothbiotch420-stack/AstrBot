@@ -50,7 +50,7 @@ if($('launchRecords')){
   const d=await api('owner_launch_records');
   const groups=[
    ['privacyQueue','Deletion requests',d.privacy,x=>x.id+' | customer '+x.user_id+' | '+x.status+' | '+x.created_at],
-   ['liveOrders','Live orders',d.orders,x=>x.id+' | '+x.provider+' | USD '+(x.amount_cents/100).toFixed(2)+' | '+x.credits+' credits | '+x.status],
+   ['liveOrders','Live orders',d.orders,x=>x.id+' | '+x.provider+' | USD '+(x.amount_cents/100).toFixed(2)+' | '+x.credits+' credits | '+(x.unpaid_terminal_status?'closed unpaid: '+x.unpaid_terminal_status.split('_').pop():x.status)],
    ['refundRecords','Verified refunds',d.refunds,x=>x.order_id+' | USD '+(x.amount_cents/100).toFixed(2)+' | revoked '+x.credits_revoked+' | shortfall '+x.credit_shortfall]
   ];
   for(const [id,title,rows,format] of groups){

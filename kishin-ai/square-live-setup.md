@@ -29,6 +29,8 @@ Pending Square requests are scoped to the customer in session storage. Only the 
 
 Signed failure/cancellation webhooks verify the same customer reference, payment, merchant, location and exact USD amounts before binding the provider ID. They create no credit event. The pending ledger intent remains reserved, and its bound ID prevents a retry from charging that intent again. Recovery does not void authorizations, send refunds or create payments. Verified refund recovery reconciles the credit ledger. Unknown outcomes with no bound provider ID still require a matching webhook or manual provider investigation. The cancel-by-idempotency-key endpoint has not been implemented or called.
 
+The latest candidate also records independently verified FAILED/CANCELED evidence through a server-only RPC before returning permission for a new purchase. Verified unpaid terminal records can stop blocking closure; unknown pending records still block it. A table constraint rejects later settlement of an order carrying unpaid evidence. The owner order list distinguishes these records from unresolved pending orders. Original transaction and attempt metadata are retained.
+
 ## Server routes
 
 The authenticated API supports live_square_status, live_square_pay, and live_square_recover. Purchase identity comes from the validated Auth response. The buyer must acknowledge the current policy and reuse a stable UUID for retries. The server reserves the intent before contacting Square and independently retrieves the payment before adding credits. Request tokens and browser receipts are not payment evidence.

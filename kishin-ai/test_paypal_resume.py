@@ -95,6 +95,7 @@ class Resume(unittest.TestCase):
 
     def test_only_verified_voided_uncaptured_order_can_be_retired(self):
         self.data["status"] = "VOIDED"
+        self.rpc.return_value = {"order": O.reference, "closed_unpaid": True}
         with patch.object(service.provider, "request", return_value=self.data):
             self.assertEqual(
                 service.resume(O.user_id, O.reference, self.row, self.rpc),
@@ -107,7 +108,25 @@ class Resume(unittest.TestCase):
             self.row.update(status="verified", capture_id="CAPTURE123")
             with self.assertRaises(ValueError):
                 service.resume(O.user_id, O.reference, self.row, self.rpc)
-        self.rpc.assert_not_called()
+        self.rpc.assert_called_once_with(
+            "kishin_close_unpaid_order",
+            {
+                "p_order": O.reference,
+                "p_provider_order": O.order_id,
+                "p_terminal": "paypal_voided",
+            },
+        )
+
+    def test_voided_order_without_matching_database_confirmation_cannot_unlock_retry(
+        self,
+    ):
+        self.data["status"] = "VOIDED"
+        self.rpc.return_value = {"order": O.user_id, "closed_unpaid": True}
+        with (
+            patch.object(service.provider, "request", return_value=self.data),
+            self.assertRaisesRegex(RuntimeError, "confirmation is pending"),
+        ):
+            service.resume(O.user_id, O.reference, self.row, self.rpc)
 
     def test_unbound_order_and_unknown_status_never_authorize_retry(self):
         with patch.object(service.provider, "request") as get:

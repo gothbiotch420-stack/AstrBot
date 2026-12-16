@@ -354,6 +354,20 @@ def reconcile(raw_body, signature, lookup, rpc):
             },
         )
     if terminal:
+        recorded = rpc(
+            "kishin_close_unpaid_order",
+            {
+                "p_order": reference,
+                "p_provider_order": ident,
+                "p_terminal": "square_" + verified["payment_status"],
+            },
+        )
+        if (
+            not isinstance(recorded, dict)
+            or recorded.get("order") != reference
+            or recorded.get("closed_unpaid") is not True
+        ):
+            raise RuntimeError("Unpaid payment confirmation is pending")
         return {"status": "payment_" + verified["payment_status"]}
     rpc(
         "kishin_live_settle",
@@ -426,6 +440,20 @@ def recover(uid, request_id, row, rpc):
         terminal = verify_payment(
             order, payment, location, required_status=payment["status"]
         )
+        recorded = rpc(
+            "kishin_close_unpaid_order",
+            {
+                "p_order": request_id,
+                "p_provider_order": ident,
+                "p_terminal": "square_" + terminal["payment_status"],
+            },
+        )
+        if (
+            not isinstance(recorded, dict)
+            or recorded.get("order") != request_id
+            or recorded.get("closed_unpaid") is not True
+        ):
+            raise RuntimeError("Unpaid payment confirmation is pending")
         return {"order": request_id, **terminal, "retry_allowed": True}
     verified = verify_payment(order, payment, location)
     balance = rpc(

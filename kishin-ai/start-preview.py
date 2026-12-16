@@ -1200,7 +1200,7 @@ class Preview(BaseHTTPRequestHandler):
             if a in ("owner_launch_records","owner_reconcile_refund"):
                 if not self.authorized():return self.js(403,{"error":"Owner authorization required"})
                 if a=="owner_launch_records":
-                    return self.js(200,{"privacy":persona_read("kishin_privacy_requests?select=id,user_id,status,created_at,processing_started_at,completed_at&order=created_at.desc&limit=50"),"orders":persona_read("kishin_live_checkout_orders?select=id,provider,amount_cents,credits,status,created_at&order=created_at.desc&limit=50"),"refunds":persona_read("kishin_live_refunds?select=order_id,amount_cents,credits_revoked,credit_shortfall,created_at&order=created_at.desc&limit=50")})
+                    return self.js(200,{"privacy":persona_read("kishin_privacy_requests?select=id,user_id,status,created_at,processing_started_at,completed_at&order=created_at.desc&limit=50"),"orders":persona_read("kishin_live_checkout_orders?select=id,provider,amount_cents,credits,status,unpaid_terminal_status,created_at&order=created_at.desc&limit=50"),"refunds":persona_read("kishin_live_refunds?select=order_id,amount_cents,credits_revoked,credit_shortfall,created_at&order=created_at.desc&limit=50")})
                 ident=d.get("id"); refund=d.get("refund_id")
                 if not uuid_ok(ident) or not isinstance(refund,str) or not re.fullmatch(r"[A-Z0-9]{1,36}",refund) or d.get("confirm")!="RECONCILE VERIFIED REFUND":return self.js(400,{"error":"Invalid refund reconciliation request"})
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+ident+"&select=*&limit=1")

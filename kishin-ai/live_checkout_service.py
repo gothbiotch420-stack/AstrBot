@@ -184,6 +184,20 @@ def resume(uid, request_id, row, rpc, allow_approval=False):
     ):
         raise ValueError("Stored payment state conflicts with provider")
     if state == "VOIDED":
+        recorded = rpc(
+            "kishin_close_unpaid_order",
+            {
+                "p_order": request_id,
+                "p_provider_order": ident,
+                "p_terminal": "paypal_voided",
+            },
+        )
+        if (
+            not isinstance(recorded, dict)
+            or recorded.get("order") != request_id
+            or recorded.get("closed_unpaid") is not True
+        ):
+            raise RuntimeError("Unpaid payment confirmation is pending")
         return {"order": request_id, "state": "voided", "safe_to_retry": True}
     if data.get("intent") != "CAPTURE":
         raise ValueError("Unexpected payment intent")

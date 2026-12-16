@@ -10,13 +10,13 @@ The base fixture was assembled from read-only schema metadata for the existing c
 
 The auth.users table and auth.uid function are minimal local stand-ins. Setting auth.users.deleted_at in the closure test emulates the result of the admin Auth API. It does not test the API, email delivery, passwords, JWT signature validation, refresh tokens, or browser sessions.
 
-The sixteen suites cover customer row isolation, settlement idempotency, live spending and refund reconciliation, export isolation, quota exhaustion, preview spending, closure behavior and insertion guards, Square and PayPal order/refund reconciliation, cumulative partial refunds, batch rollback, migration of old full-refund records and one-time creation claims for both providers. The embedded database uses a single connection, so simultaneous transaction behavior still requires a separate PostgreSQL integration test.
+The seventeen suites cover customer row isolation, settlement idempotency, live spending and refund reconciliation, export isolation, quota exhaustion, preview spending, closure behavior and insertion guards, Square and PayPal order/refund reconciliation, cumulative partial refunds, batch rollback, migration of old full-refund records, one-time creation claims for both providers and durable unpaid terminal evidence. The embedded database uses a single connection, so simultaneous transaction behavior still requires a separate PostgreSQL integration test.
 
 The base fixtures are deliberately versioned. When production schema or repository migrations change, review the snapshots against the actual schema before relying on these results.
 
 ## Native PostgreSQL concurrency checks
 
-`NativeDatabaseTests.command` now prepares sixteen scenarios using PostgreSQL 17 binaries: eight each for Square and PayPal, including competing creation claims. On this Mac it looks for `../work/postgres17/Postgres.app/Contents/Versions/17/bin`. An existing PostgreSQL 17 installation can be selected with `--pg-bin /absolute/path/to/bin`. The script needs only Python's standard library and the `initdb`, `pg_ctl` and `psql` programs.
+`NativeDatabaseTests.command` now prepares eighteen scenarios using PostgreSQL 17 binaries: nine each for Square and PayPal, including competing creation claims and terminal-evidence-versus-settlement races. On this Mac it looks for `../work/postgres17/Postgres.app/Contents/Versions/17/bin`. An existing PostgreSQL 17 installation can be selected with `--pg-bin /absolute/path/to/bin`. The script needs only Python's standard library and the `initdb`, `pg_ctl` and `psql` programs.
 
 The harness creates a private temporary cluster under `/tmp`, disables TCP, rejects host authentication, and uses a Unix socket inside a directory accessible only to its owner. It accepts no database URL or production credential. It verifies the server's major version and imports the same synthetic schema/migration list as the embedded harness. The server is stopped and its temporary fixture files removed at completion.
 

@@ -459,6 +459,46 @@ class ConcurrentLedger(unittest.TestCase):
             "0",
         )
 
+    def test_terminal_evidence_and_settlement_cannot_both_succeed(self):
+        self.sql(
+            f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.provider_order}');"
+        )
+        terminal = "paypal_voided" if self.provider == "paypal" else "square_failed"
+        close = f"select public.kishin_close_unpaid_order('{self.order}','{self.provider_order}','{terminal}');"
+        settle = f"select public.kishin_live_settle('{self.order}','{self.provider_order}','{self.payment}',499,25);"
+        results = self.parallel([close] * 4 + [settle] * 4)
+        closed = sum(ok for ok, _ in results[:4])
+        settled = sum(ok for ok, _ in results[4:])
+        self.assertTrue(
+            (closed == 4 and settled == 0) or (settled == 4 and closed == 0), results
+        )
+        self.assertTrue(
+            all(
+                ok or "Unpaid terminal evidence mismatch" in value
+                for ok, value in results[:4]
+            ),
+            results,
+        )
+        self.assertTrue(
+            all(
+                ok or "kishin_unpaid_terminal_consistent" in value
+                for ok, value in results[4:]
+            ),
+            results,
+        )
+        self.assertEqual(
+            self.sql(
+                f"select coalesce((select balance from public.kishin_live_credit_balances where user_id='{self.user}'),0);"
+            ),
+            "25" if settled else "0",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_live_credit_events where order_id='{self.order}';"
+            ),
+            "1" if settled else "0",
+        )
+
     def test_competing_creation_attempts_have_one_winner(self):
         self.sql(
             f"delete from public.kishin_live_checkout_orders where id='{self.order}';"

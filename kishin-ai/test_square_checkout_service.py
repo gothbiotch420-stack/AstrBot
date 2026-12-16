@@ -85,6 +85,9 @@ class SquareFlow(unittest.TestCase):
         if name == "kishin_live_settle":
             self.row["status"] = "verified"
             return 25
+        if name == "kishin_close_unpaid_order":
+            self.row["unpaid_terminal_status"] = args["p_terminal"]
+            return {"order": args["p_order"], "closed_unpaid": True}
         if name == "kishin_square_reconcile_refunds":
             self.row["status"] = "refunded"
             return {"refund_reconciled": True, "live_balance": 0}
@@ -288,8 +291,24 @@ class SquareFlow(unittest.TestCase):
                     "retry_allowed": True,
                 },
             )
-        self.rpc.assert_not_called()
+        self.assertTrue(
+            all(
+                call.args[0] == "kishin_close_unpaid_order"
+                for call in self.rpc.call_args_list
+            )
+        )
+        self.assertEqual(self.rpc.call_count, 2)
         self.assertTrue(all(not op.startswith("POST ") for op in self.operations))
+
+    def test_terminal_recovery_requires_matching_database_confirmation(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        self.payment["status"] = "FAILED"
+        self.rpc.side_effect = lambda name, args: {
+            "order": OTHER,
+            "closed_unpaid": True,
+        }
+        with self.assertRaisesRegex(RuntimeError, "confirmation is pending"):
+            svc.recover(UID, REF, self.row, self.rpc)
 
     def test_nonterminal_recovery_does_not_unlock_retry(self):
         self.row["provider_order_id"] = "PAYMENT123"
