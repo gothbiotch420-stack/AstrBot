@@ -1,0 +1,133 @@
+"""Exercise real privacy API dispatch with synthetic identities and no network."""
+
+import io
+import json
+import os
+import runpy
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+USER = "11111111-1111-4111-8111-111111111111"
+OTHER = "22222222-2222-4222-8222-222222222222"
+
+
+class PrivacyAPI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.dict(os.environ, {}, clear=True):
+            module = runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        cls.handler = module["Preview"]
+        cls.globals = cls.handler.preview_api.__globals__
+
+    def setUp(self):
+        self.rpc = Mock(return_value={"format": "KISHIN AI customer export v1"})
+        self.read = Mock(return_value=[])
+        self.auth = Mock(side_effect=self.backend)
+        patched = patch.dict(
+            self.globals,
+            {"credit_rpc": self.rpc, "persona_read": self.read, "sb": self.auth},
+        )
+        patched.start()
+        self.addCleanup(patched.stop)
+        network = patch(
+            "urllib.request.urlopen",
+            side_effect=AssertionError("Network must not be used"),
+        )
+        network.start()
+        self.addCleanup(network.stop)
+
+    def backend(self, path, *args, **kwargs):
+        if path == "/auth/v1/user":
+            return {
+                "id": USER,
+                "email": "fixture@example.invalid",
+                "email_confirmed_at": "2026-12-15T00:00:00Z",
+            }
+        if path.startswith("/rest/v1/customer_profiles?"):
+            return [{"memory_enabled": False}]
+        if path == "/auth/v1/logout":
+            return {}
+        raise AssertionError("Unexpected backend request: " + path)
+
+    def call(self, payload):
+        request = object.__new__(self.handler)
+        body = json.dumps(payload).encode()
+        request.headers = {"Content-Length": str(len(body))}
+        request.rfile = io.BytesIO(body)
+        request.authorized = lambda: False
+        results = []
+        request.js = lambda status, data: results.append((status, data))
+        request.preview_api()
+        self.assertEqual(len(results), 1)
+        return results[0], request
+
+    def test_export_uses_authenticated_identity_despite_browser_user_override(self):
+        (status, data), _ = self.call(
+            {
+                "action": "export_customer",
+                "token": "fixture-token",
+                "user_id": OTHER,
+                "p_user": OTHER,
+            }
+        )
+        self.assertEqual(status, 200)
+        self.rpc.assert_called_once_with("kishin_export_customer", {"p_user": USER})
+        self.assertEqual(data["account"]["id"], USER)
+
+    def test_deletion_request_cannot_target_a_browser_supplied_identity(self):
+        self.rpc.return_value = {"id": OTHER, "status": "pending"}
+        (status, _), _ = self.call(
+            {
+                "action": "request_account_deletion",
+                "token": "fixture-token",
+                "user_id": OTHER,
+                "confirm": "DELETE MY ACCOUNT",
+            }
+        )
+        self.assertEqual(status, 200)
+        self.rpc.assert_called_once_with("kishin_request_deletion", {"p_user": USER})
+
+    def test_missing_confirmation_or_session_cannot_request_deletion(self):
+        (status, _), _ = self.call(
+            {"action": "request_account_deletion", "token": "fixture-token"}
+        )
+        self.assertEqual(status, 400)
+        (status, _), _ = self.call(
+            {"action": "request_account_deletion", "confirm": "DELETE MY ACCOUNT"}
+        )
+        self.assertEqual(status, 401)
+        self.rpc.assert_not_called()
+
+    def test_customer_cannot_process_deletion_or_access_closing_account_export(self):
+        (status, _), _ = self.call(
+            {
+                "action": "owner_finish_deletion",
+                "token": "fixture-token",
+                "id": OTHER,
+                "confirm": "PROCESS ACCOUNT DELETION",
+            }
+        )
+        self.assertEqual(status, 403)
+        self.read.return_value = [{"id": OTHER}]
+        (status, _), _ = self.call(
+            {"action": "export_customer", "token": "fixture-token"}
+        )
+        self.assertEqual(status, 403)
+        self.rpc.assert_not_called()
+
+    def test_password_reset_expires_refresh_cookie_before_logout(self):
+        (status, _), request = self.call(
+            {
+                "action": "reset_password",
+                "token": "synthetic-recovery-token",
+                "password": "fictional-password-12345",
+            }
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", request.customer_cookie)
+        self.assertIn("HttpOnly", request.customer_cookie)
+        self.auth.assert_any_call(
+            "/auth/v1/logout", "synthetic-recovery-token", method="POST"
+        )
+        self.rpc.assert_not_called()

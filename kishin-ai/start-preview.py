@@ -726,7 +726,7 @@ class Preview(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=="/health":return self.reply(200,b"OK","text/plain")
         if urlsplit(self.path).path=="/.well-known/apple-developer-merchantid-domain-association":
             return self.reply(200,(ROOT / "apple-developer-merchantid-domain-association").read_bytes(),"application/octet-stream",download=True)
-        if urlsplit(self.path).path in ("/square-wallet.js", "/paypal-checkout.js"):
+        if urlsplit(self.path).path in ("/square-wallet.js", "/paypal-checkout.js", "/customer-privacy.js"):
             return self.reply(
                 200,
                 (ROOT / urlsplit(self.path).path.lstrip("/")).read_bytes(),
@@ -1313,6 +1313,7 @@ class Preview(BaseHTTPRequestHandler):
                 t=d.get("token","");pw=d.get("password","")
                 if not isinstance(t,str) or not 1<=len(t)<=8192 or not isinstance(pw,str) or not 12<=len(pw)<=72:return self.js(400,{"error":"Invalid recovery request"})
                 sb("/auth/v1/user",t,{"password":pw},"PUT")
+                self.set_customer_cookie("",0)
                 sb("/auth/v1/logout",t,method="POST")
                 return self.js(200,{"ok":True})
             if a=="login":

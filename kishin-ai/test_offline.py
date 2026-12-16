@@ -15,7 +15,7 @@ class OfflineTest(unittest.TestCase):
             return io.BytesIO(self.request)
         def sendall(self, data):
             self.result += bytes(data)
-    for route, status in [('GET /',200), ('GET /health',200), ('GET /policies',200), ('GET /square-wallet.js',200), ('GET /paypal-checkout.js',200), ('POST /checkout',403)]:
+    for route, status in [('GET /',200), ('GET /health',200), ('GET /policies',200), ('GET /square-wallet.js',200), ('GET /paypal-checkout.js',200), ('GET /customer-privacy.js',200), ('POST /checkout',403)]:
         req = Request()
         req.request = (route + ' HTTP/1.0\\r\\n\\r\\n').encode()
         req.result = b''

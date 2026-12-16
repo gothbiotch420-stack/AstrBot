@@ -46,6 +46,7 @@ if __name__ == "__main__":
                 "/policies",
                 "/square-wallet.js",
                 "/paypal-checkout.js",
+                "/customer-privacy.js",
             ):
                 return super().do_GET()
             self.send_error(404)
