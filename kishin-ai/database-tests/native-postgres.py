@@ -1,0 +1,378 @@
+"""Exercise concurrent ledger operations in a private disposable PostgreSQL 17.
+
+No remote URL, existing database, provider credential or model call is accepted.
+"""
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--pg-bin", required=True, type=Path)
+ARGS = parser.parse_args()
+
+
+class ConcurrentLedger(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bin = ARGS.pg_bin.resolve()
+        for name in ("initdb", "pg_ctl", "psql"):
+            if not (cls.bin / name).is_file():
+                raise RuntimeError(f"Missing PostgreSQL executable: {name}")
+        cls.temp = tempfile.TemporaryDirectory(prefix="kishin-pg-", dir="/tmp")
+        cls.directory = Path(cls.temp.name)
+        cls.data = cls.directory / "data"
+        cls.socket = cls.directory / "socket"
+        cls.socket.mkdir(mode=0o700)
+        cls.env = {"PATH": os.environ.get("PATH", ""), "LC_ALL": "C"}
+        cls.started = False
+        cls.addClassCleanup(cls.cleanup)
+        initialized = subprocess.run(
+            [
+                str(cls.bin / "initdb"),
+                "-D",
+                str(cls.data),
+                "--username=kishin_fixture",
+                "--auth-local=trust",
+                "--auth-host=reject",
+                "--encoding=UTF8",
+                "--locale=C",
+            ],
+            check=False,
+            capture_output=True,
+            env=cls.env,
+            timeout=30,
+        )
+        if initialized.returncode:
+            raise RuntimeError(
+                "PostgreSQL initialization failed:\n"
+                + initialized.stderr.decode(errors="replace")
+            )
+        options = shlex.join(
+            [
+                "-h",
+                "",
+                "-k",
+                str(cls.socket),
+                "-p",
+                "55439",
+                "-c",
+                "max_connections=20",
+                "-c",
+                "shared_buffers=16MB",
+            ]
+        )
+        started = subprocess.run(
+            [
+                str(cls.bin / "pg_ctl"),
+                "-D",
+                str(cls.data),
+                "-l",
+                str(cls.directory / "server.log"),
+                "-o",
+                options,
+                "-w",
+                "-t",
+                "20",
+                "start",
+            ],
+            check=False,
+            capture_output=True,
+            env=cls.env,
+            timeout=30,
+        )
+        if started.returncode:
+            log = cls.directory / "server.log"
+            detail = (
+                log.read_text(errors="replace")
+                if log.exists()
+                else started.stderr.decode(errors="replace")
+            )
+            raise RuntimeError("PostgreSQL startup failed:\n" + detail)
+        cls.started = True
+        if not 170000 <= int(cls.sql("show server_version_num;")) < 180000:
+            raise RuntimeError(
+                "Use PostgreSQL 17 to match the production major version"
+            )
+        if cls.sql("show listen_addresses;"):
+            raise RuntimeError("The fixture server must not listen on TCP")
+        cls.sql((ROOT / "base-schema.sql").read_text())
+        for filename in json.loads((ROOT / "schema-files.json").read_text()):
+            cls.sql((ROOT.parent / filename).read_text())
+
+    @classmethod
+    def cleanup(cls):
+        """Stop the fixture server before removing its private temporary files.
+
+        Raises:
+            CalledProcessError: The server could not be stopped cleanly.
+        """
+        if cls.started:
+            subprocess.run(
+                [
+                    str(cls.bin / "pg_ctl"),
+                    "-D",
+                    str(cls.data),
+                    "-m",
+                    "fast",
+                    "-w",
+                    "-t",
+                    "20",
+                    "stop",
+                ],
+                check=True,
+                capture_output=True,
+                env=cls.env,
+                timeout=30,
+            )
+        cls.temp.cleanup()
+
+    @classmethod
+    def sql(cls, statement):
+        """Run SQL only against the fixture's private Unix socket.
+
+        Args:
+            statement: Synthetic fixture SQL with no production identities.
+
+        Returns:
+            Unaligned SQL output.
+
+        Raises:
+            CalledProcessError: The fixture SQL was rejected.
+        """
+        result = subprocess.run(
+            [
+                str(cls.bin / "psql"),
+                "-X",
+                "-qAt",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-h",
+                str(cls.socket),
+                "-p",
+                "55439",
+                "-U",
+                "kishin_fixture",
+                "-d",
+                "postgres",
+            ],
+            input="set statement_timeout='10s'; set lock_timeout='5s';\n" + statement,
+            text=True,
+            capture_output=True,
+            env=cls.env,
+            timeout=20,
+        )
+        if result.returncode:
+            raise subprocess.CalledProcessError(
+                result.returncode, "fixture psql", result.stdout, result.stderr
+            )
+        return result.stdout.strip()
+
+    def setUp(self):
+        self.user, self.order = str(uuid4()), str(uuid4())
+        self.payment = "FIXTURE_" + self.order.replace("-", "")
+        self.sql(
+            f"insert into auth.users(id,email) values('{self.user}','native@example.invalid');"
+        )
+        self.sql(
+            f"set role service_role; select public.kishin_square_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','LOCATION123','MERCHANT123');"
+        )
+
+    def parallel(self, statements):
+        """Start eight independent database clients together.
+
+        Args:
+            statements: Eight synthetic operations for separate connections.
+
+        Returns:
+            Successful output or rejected SQL error for each operation.
+        """
+        barrier = threading.Barrier(len(statements))
+
+        def execute(statement):
+            barrier.wait(timeout=10)
+            try:
+                # Keep acquired locks briefly so overlap is observed, not assumed.
+                return True, self.sql(
+                    "begin; set role service_role; "
+                    + statement
+                    + " select pg_sleep(0.2); commit;"
+                )
+            except subprocess.CalledProcessError as error:
+                return False, error.stderr
+
+        with ThreadPoolExecutor(max_workers=len(statements)) as pool:
+            futures = [pool.submit(execute, statement) for statement in statements]
+            observed_waiters = 0
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not all(f.done() for f in futures):
+                observed_waiters = int(
+                    self.sql(
+                        "select count(*) from pg_stat_activity where datname=current_database() and wait_event_type='Lock';"
+                    )
+                )
+                if observed_waiters:
+                    break
+                time.sleep(0.025)
+            results = [f.result() for f in futures]
+            self.assertGreater(
+                observed_waiters, 0, "No overlapping transaction lock wait was observed"
+            )
+            return results
+
+    def settle(self):
+        """Prepare a purchased balance for spend/refund races."""
+        self.sql(
+            f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.payment}'); select public.kishin_live_settle('{self.order}','{self.payment}','{self.payment}',499,25);"
+        )
+
+    def refund(self, receipts):
+        """Build a synthetic refund snapshot for the reserved order.
+
+        Args:
+            receipts: JSON-serializable provider receipt fixtures.
+
+        Returns:
+            SQL invoking the atomic refund batch.
+        """
+        encoded = json.dumps(receipts)
+        return f"select public.kishin_square_reconcile_refunds('{self.order}','{self.payment}','{encoded}');"
+
+    def spend(self):
+        """Build an independent synthetic message-spend request.
+
+        Returns:
+            SQL storing a fixture reply without any model call.
+        """
+        return f"select public.kishin_live_store_reply('{self.user}',null,'{uuid4()}','fictional concurrency test','synthetic fixture reply');"
+
+    def test_duplicate_settlement_credits_once(self):
+        self.sql(
+            f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.payment}');"
+        )
+        results = self.parallel(
+            [
+                f"select public.kishin_live_settle('{self.order}','{self.payment}','{self.payment}',499,25);"
+            ]
+            * 8
+        )
+        self.assertTrue(all(ok and value == "25" for ok, value in results), results)
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_live_credit_events where order_id='{self.order}' and kind='purchase';"
+            ),
+            "1",
+        )
+
+    def test_one_credit_cannot_be_spent_twice(self):
+        self.settle()
+        self.sql(
+            f"update public.kishin_live_credit_balances set balance=1 where user_id='{self.user}';"
+        )
+        results = self.parallel([self.spend() for _ in range(8)])
+        self.assertEqual(sum(ok for ok, _ in results), 1, results)
+        self.assertTrue(
+            all(ok or "No live credits remaining" in value for ok, value in results),
+            results,
+        )
+        self.assertEqual(
+            self.sql(
+                f"select balance from public.kishin_live_credit_balances where user_id='{self.user}';"
+            ),
+            "0",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_live_chat_spends where user_id='{self.user}';"
+            ),
+            "1",
+        )
+
+    def test_duplicate_early_refund_is_atomic(self):
+        statement = self.refund(
+            [{"refund_id": self.payment + "_R", "amount_cents": 499}]
+        )
+        results = self.parallel([statement] * 8)
+        self.assertTrue(
+            all(ok and json.loads(value)["live_balance"] == 0 for ok, value in results),
+            results,
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_square_refund_receipts where order_id='{self.order}';"
+            ),
+            "1",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select sum(delta) from public.kishin_live_credit_events where order_id='{self.order}';"
+            ),
+            "0",
+        )
+
+    def test_competing_partial_refunds_deduct_exactly_the_package(self):
+        first = self.refund([{"refund_id": self.payment + "_R1", "amount_cents": 100}])
+        second = self.refund([{"refund_id": self.payment + "_R2", "amount_cents": 399}])
+        results = self.parallel([first, second] * 4)
+        self.assertTrue(all(ok for ok, _ in results), results)
+        self.assertEqual(
+            self.sql(
+                f"select balance from public.kishin_live_credit_balances where user_id='{self.user}';"
+            ),
+            "0",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select amount_cents||','||credits_revoked||','||credit_shortfall from public.kishin_live_refunds where order_id='{self.order}';"
+            ),
+            "499,25,0",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_square_refund_receipts where order_id='{self.order}';"
+            ),
+            "2",
+        )
+
+    def test_refund_and_spend_race_never_goes_negative(self):
+        self.settle()
+        self.sql(
+            f"update public.kishin_live_credit_balances set balance=1 where user_id='{self.user}';"
+        )
+        refund = self.refund([{"refund_id": self.payment + "_R", "amount_cents": 499}])
+        results = self.parallel([refund] * 4 + [self.spend() for _ in range(4)])
+        self.assertTrue(all(ok for ok, _ in results[:4]), results)
+        spent = sum(ok for ok, _ in results[4:])
+        self.assertLessEqual(spent, 1, results)
+        self.assertTrue(
+            all(
+                ok or "No live credits remaining" in value for ok, value in results[4:]
+            ),
+            results,
+        )
+        self.assertEqual(
+            self.sql(
+                f"select balance from public.kishin_live_credit_balances where user_id='{self.user}';"
+            ),
+            "0",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select credits_revoked||','||credit_shortfall from public.kishin_live_refunds where order_id='{self.order}';"
+            ),
+            f"{1 - spent},{24 + spent}",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(argv=["native-postgres"], verbosity=2)

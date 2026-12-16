@@ -13,3 +13,15 @@ The auth.users table and auth.uid function are minimal local stand-ins. Setting 
 The ten suites cover customer row isolation, settlement idempotency, live spending and refund reconciliation, export isolation, quota exhaustion, preview spending, closure behavior, Square order/refund reconciliation, cumulative partial refunds, batch rollback and migration of old full-refund records. The embedded database uses a single connection, so simultaneous transaction behavior still requires a separate PostgreSQL integration test.
 
 The base fixtures are deliberately versioned. When production schema or repository migrations change, review the snapshots against the actual schema before relying on these results.
+
+## Native PostgreSQL concurrency checks
+
+`NativeDatabaseTests.command` runs five additional scenarios using PostgreSQL 17 binaries. On this Mac it looks for `../work/postgres17/Postgres.app/Contents/Versions/17/bin`. An existing PostgreSQL 17 installation can be selected with `--pg-bin /absolute/path/to/bin`. The script needs only Python's standard library and the `initdb`, `pg_ctl` and `psql` programs.
+
+The harness creates a private temporary cluster under `/tmp`, disables TCP, rejects host authentication, and uses a Unix socket inside a directory accessible only to its owner. It accepts no database URL or production credential. It verifies the server's major version and imports the same synthetic schema/migration list as the embedded harness. The server is stopped and its temporary fixture files removed at completion.
+
+Each scenario starts eight independent clients, holds acquired locks briefly and checks `pg_stat_activity` for an actual overlapping lock wait. The scenarios cover duplicate settlement, competing spends of one remaining credit, duplicate early refunds, competing partial refunds, and refund-versus-spend races. These tests establish only those local transaction invariants. They do not test Supabase Auth, network delivery, production configuration or payment-provider behavior.
+
+The intended Mac dependency is the official Postgres.app 2.9.7 PostgreSQL 17 distribution at https://github.com/PostgresApp/PostgresApp/releases/download/v2.9.7/Postgres-2.9.7-17.dmg. Its release metadata lists SHA-256 `e1f45cf63f2dfc4120e9ef3caae7ffe70dade56d54b9f0e00235dce347f847c9`. Verify a complete download before using it. Binaries and temporary test data stay outside this repository.
+
+On the configured Mac, the download checksum and the complete extracted bundle's `codesign --verify --deep --strict` check passed, and `postgres --version` reports 17.12. The agent's execution environment rejects PostgreSQL's `shmget` call with `Operation not permitted` during initialization, so no concurrency scenario has run there. Run the command from normal macOS Terminal without changing system or application security settings. Record the actual result before treating this gate as passed.
