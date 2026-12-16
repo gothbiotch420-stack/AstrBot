@@ -19,6 +19,11 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--pg-bin", required=True, type=Path)
+parser.add_argument(
+    "--legacy-refunds-only",
+    action="store_true",
+    help="Run only the two new legacy/current refund races",
+)
 ARGS = parser.parse_args()
 
 
@@ -459,6 +464,32 @@ class ConcurrentLedger(unittest.TestCase):
             "0",
         )
 
+    def test_legacy_and_receipt_refunds_do_not_deduct_twice(self):
+        self.settle()
+        ident = self.payment + "R"
+        legacy = f"select public.kishin_live_record_refund('{self.order}','{self.payment}','{ident}',499);"
+        current = self.refund([{"refund_id": ident, "amount_cents": 499}])
+        results = self.parallel([legacy] * 4 + [current] * 4)
+        self.assertTrue(all(ok for ok, _ in results), results)
+        self.assertEqual(
+            self.sql(
+                f"select balance from public.kishin_live_credit_balances where user_id='{self.user}';"
+            ),
+            "0",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*)||','||sum(delta) from public.kishin_live_credit_events where order_id='{self.order}';"
+            ),
+            "2,0",
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_{self.provider}_refund_receipts where order_id='{self.order}';"
+            ),
+            "1",
+        )
+
     def test_terminal_evidence_and_settlement_cannot_both_succeed(self):
         self.sql(
             f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.provider_order}');"
@@ -526,4 +557,10 @@ class ConcurrentPayPalLedger(ConcurrentLedger):
 
 
 if __name__ == "__main__":
-    unittest.main(argv=["native-postgres"], verbosity=2)
+    selected = ["native-postgres"]
+    if ARGS.legacy_refunds_only:
+        selected += [
+            "ConcurrentLedger.test_legacy_and_receipt_refunds_do_not_deduct_twice",
+            "ConcurrentPayPalLedger.test_legacy_and_receipt_refunds_do_not_deduct_twice",
+        ]
+    unittest.main(argv=selected, verbosity=2)

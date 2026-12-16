@@ -9,6 +9,7 @@
   "database-tests/closure-schema.sql",
   "launch_budget.sql",
   "launch_budget_status.sql",
+  "database-tests/production-policy-schema.sql",
   "../supabase/migrations/20261215030450_kishin_square_orders.sql",
   "../supabase/migrations/20261215215716_kishin_square_partial_refunds.sql",
   "../supabase/migrations/20261216030611_kishin_paypal_funding.sql",
@@ -16,5 +17,6 @@
   "../supabase/migrations/20261216035734_kishin_closure_write_guard.sql",
   "../supabase/migrations/20261216041216_kishin_paypal_creation_claim.sql",
   "../supabase/migrations/20261216042238_kishin_square_creation_claim.sql",
-  "../supabase/migrations/20261216043106_kishin_unpaid_terminal_orders.sql"
+  "../supabase/migrations/20261216043106_kishin_unpaid_terminal_orders.sql",
+  "../supabase/migrations/20261216045338_kishin_legacy_refund_receipts.sql"
 ]
