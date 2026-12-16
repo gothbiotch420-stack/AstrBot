@@ -386,6 +386,79 @@ class ConcurrentLedger(unittest.TestCase):
             f"{1 - spent},{24 + spent}",
         )
 
+    def test_closure_and_new_checkout_cannot_both_succeed(self):
+        self.sql(
+            f"delete from public.kishin_live_checkout_orders where id='{self.order}';"
+        )
+        result = self.sql(
+            f"set role service_role; select public.kishin_request_deletion('{self.user}');"
+        )
+        request = json.loads(result)["id"]
+        close = f"select public.kishin_prepare_account_closure('{request}');"
+        if self.provider == "paypal":
+            reserve = f"select public.kishin_paypal_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','MERCHANT123','paypal');"
+        else:
+            reserve = f"select public.kishin_square_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','LOCATION123','MERCHANT123');"
+        results = self.parallel([close] * 4 + [reserve] * 4)
+        closed = sum(ok for ok, _ in results[:4])
+        reserved = sum(ok for ok, _ in results[4:])
+        self.assertTrue(
+            (closed == 4 and reserved == 0) or (reserved == 4 and closed == 0), results
+        )
+        self.assertTrue(
+            all(
+                ok or "Resolve outstanding paid credits or payments" in value
+                for ok, value in results[:4]
+            ),
+            results,
+        )
+        self.assertTrue(
+            all(
+                ok or "Account closure in progress or completed" in value
+                for ok, value in results[4:]
+            ),
+            results,
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_live_checkout_orders where user_id='{self.user}';"
+            ),
+            "1" if reserved else "0",
+        )
+
+    def test_closure_and_new_memory_leave_no_content_after_completion(self):
+        self.sql(
+            f"delete from public.kishin_live_checkout_orders where id='{self.order}';"
+        )
+        result = self.sql(
+            f"set role service_role; select public.kishin_request_deletion('{self.user}');"
+        )
+        request = json.loads(result)["id"]
+        close = f"select public.kishin_prepare_account_closure('{request}');"
+        write = f"insert into public.customer_memories(user_id,content) values('{self.user}','synthetic closure race');"
+        results = self.parallel([close] * 4 + [write] * 4)
+        self.assertTrue(all(ok for ok, _ in results[:4]), results)
+        self.assertTrue(
+            all(
+                ok or "Account closure in progress or completed" in value
+                for ok, value in results[4:]
+            ),
+            results,
+        )
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.sql("set role service_role; " + write)
+        # Emulate Auth only inside this disposable fixture, then finish cleanup.
+        self.sql(f"update auth.users set deleted_at=now() where id='{self.user}';")
+        self.sql(
+            f"set role service_role; select public.kishin_finish_account_closure('{request}');"
+        )
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.customer_memories where user_id='{self.user}';"
+            ),
+            "0",
+        )
+
 
 class ConcurrentPayPalLedger(ConcurrentLedger):
     provider = "paypal"
