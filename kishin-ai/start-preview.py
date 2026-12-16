@@ -1465,7 +1465,7 @@ class Preview(BaseHTTPRequestHandler):
             if not 0<size<=131072 or self.headers.get("Content-Type","").split(";")[0].strip().lower()!="application/json":return self.js(400,{"error":"Invalid notification"})
             event=json.loads(self.rfile.read(size))
             from live_checkout_service import reconcile_capture_event
-            result=reconcile_capture_event(event,self.headers,lambda oid:persona_read("kishin_live_checkout_orders?provider=eq.paypal&provider_order_id=eq."+oid+"&select=*&limit=2"),credit_rpc)
+            result=reconcile_capture_event(event,self.headers,lambda oid:persona_read("kishin_live_checkout_orders?provider=eq.paypal&provider_order_id=eq."+oid+"&select=*&limit=2"),credit_rpc,lookup_reference=lambda ref:persona_read("kishin_live_checkout_orders?provider=eq.paypal&id=eq."+ref+"&select=*&limit=2"))
             return self.js(200,result)
         except PermissionError:return self.js(403,{"error":"Invalid notification signature"})
         except (ValueError,TypeError,KeyError):return self.js(400,{"error":"Invalid notification"})

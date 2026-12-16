@@ -253,3 +253,124 @@ class Refunds(unittest.TestCase):
             with self.assertRaises(ValueError):
                 refunds.provider.request("/v2/payments/refunds/REFUND1", "POST", {})
             network.assert_not_called()
+
+    def test_completed_webhook_recovers_lost_binding_after_full_verification(self):
+        self.row["provider_order_id"] = None
+        event = {
+            "event_type": "PAYMENT.CAPTURE.COMPLETED",
+            "resource": {
+                "id": "CAPTURE123",
+                "supplementary_data": {"related_ids": {"order_id": O.order_id}},
+            },
+        }
+        references = Mock(return_value=[self.row])
+        with (
+            patch.object(service.provider, "verify_webhook", return_value=True),
+            patch.object(service.provider, "request", return_value=receipt()) as get,
+            patch.object(service.provider, "capture_order") as charge,
+        ):
+            result = service.reconcile_capture_event(
+                event, {}, Mock(return_value=[]), self.rpc, references
+            )
+        self.assertEqual(result["status"], "reconciled")
+        references.assert_called_once_with(O.reference)
+        get.assert_called_once_with("/v2/checkout/orders/" + O.order_id)
+        self.assertEqual(
+            [call.args[0] for call in self.rpc.call_args_list],
+            ["kishin_live_bind_order", "kishin_live_settle"],
+        )
+        charge.assert_not_called()
+
+    def test_missing_local_intent_requests_retry_without_creating_any_order(self):
+        event = {
+            "event_type": "PAYMENT.CAPTURE.COMPLETED",
+            "resource": {
+                "id": "CAPTURE123",
+                "supplementary_data": {"related_ids": {"order_id": O.order_id}},
+            },
+        }
+        with (
+            patch.object(service.provider, "verify_webhook", return_value=True),
+            patch.object(service.provider, "request", return_value=receipt()),
+            patch.object(service.provider, "create_order") as create,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "must retry"):
+                service.reconcile_capture_event(
+                    event, {}, Mock(return_value=[]), self.rpc, Mock(return_value=[])
+                )
+            create.assert_not_called()
+        self.rpc.assert_not_called()
+
+    def test_foreign_reference_amount_or_seller_cannot_bind_a_lost_payment(self):
+        self.row["provider_order_id"] = None
+        event = {
+            "event_type": "PAYMENT.CAPTURE.COMPLETED",
+            "resource": {
+                "id": "CAPTURE123",
+                "supplementary_data": {"related_ids": {"order_id": O.order_id}},
+            },
+        }
+        for field in ("reference", "amount", "merchant", "capture"):
+            data = receipt()
+            if field == "reference":
+                data["purchase_units"][0]["custom_id"] = O.user_id
+            elif field == "amount":
+                data["purchase_units"][0]["amount"]["value"] = "0.01"
+            elif field == "merchant":
+                data["purchase_units"][0]["payee"]["merchant_id"] = "OTHER"
+            else:
+                data["purchase_units"][0]["payments"]["captures"][0]["id"] = "OTHER"
+            with (
+                self.subTest(field=field),
+                patch.object(service.provider, "verify_webhook", return_value=True),
+                patch.object(service.provider, "request", return_value=data),
+                self.assertRaises(ValueError),
+            ):
+                service.reconcile_capture_event(
+                    event,
+                    {},
+                    Mock(return_value=[]),
+                    self.rpc,
+                    Mock(return_value=[self.row]),
+                )
+            self.rpc.assert_not_called()
+
+    def test_refund_webhook_recovers_lost_binding_before_atomic_refund_batch(self):
+        self.row["provider_order_id"] = None
+        event = {
+            "event_type": "PAYMENT.CAPTURE.REFUNDED",
+            "resource": {"id": "REFUND2", "links": self.receipts["REFUND2"]["links"]},
+        }
+        with (
+            patch.object(service.provider, "verify_webhook", return_value=True),
+            patch.object(service.provider, "request", side_effect=self.get),
+            patch.object(service.provider, "capture_order") as charge,
+        ):
+            result = service.reconcile_capture_event(
+                event,
+                {},
+                Mock(return_value=[]),
+                self.rpc,
+                Mock(return_value=[self.row]),
+            )
+        self.assertEqual(result["status"], "refund_reconciled")
+        self.assertEqual(
+            [call.args[0] for call in self.rpc.call_args_list],
+            ["kishin_live_bind_order", "kishin_paypal_reconcile_refunds"],
+        )
+        charge.assert_not_called()
+
+    def test_invalid_refund_does_not_even_bind_a_lost_payment(self):
+        self.row["provider_order_id"] = None
+        self.receipts["REFUND2"]["amount"]["value"] = "0.99"
+        with (
+            patch.object(service.provider, "request", side_effect=self.get),
+            self.assertRaises(RuntimeError),
+        ):
+            refunds.reconcile(
+                self.row,
+                self.rpc,
+                expected_refund="REFUND2",
+                provider_order_id=O.order_id,
+            )
+        self.rpc.assert_not_called()

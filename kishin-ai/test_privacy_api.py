@@ -131,3 +131,28 @@ class PrivacyAPI(unittest.TestCase):
             "/auth/v1/logout", "synthetic-recovery-token", method="POST"
         )
         self.rpc.assert_not_called()
+
+    def test_retryable_webhook_failure_returns_service_unavailable(self):
+        for method, target in (
+            ("paypal_webhook", "live_checkout_service.reconcile_capture_event"),
+            ("square_webhook", "square_checkout_service.reconcile"),
+        ):
+            request = object.__new__(self.handler)
+            raw = b'{"event_type":"synthetic"}'
+            request.headers = {
+                "Content-Length": str(len(raw)),
+                "Content-Type": "application/json",
+            }
+            request.rfile = io.BytesIO(raw)
+            responses = []
+            request.js = lambda status, data: responses.append((status, data))
+            with (
+                self.subTest(method=method),
+                patch.dict(self.globals, {"READY": True}),
+                patch(target, side_effect=RuntimeError("Local order unavailable")),
+            ):
+                getattr(request, method)()
+            self.assertEqual(
+                responses, [(503, {"error": "Reconciliation unavailable"})]
+            )
+        self.rpc.assert_not_called()

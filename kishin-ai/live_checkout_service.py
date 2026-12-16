@@ -85,6 +85,15 @@ def create(uid, request_id, credits, rpc, funding_source="paypal"):
         if data.get("id") != stored_id:
             raise ValueError("Provider order mismatch")
     else:
+        if (
+            rpc(
+                "kishin_paypal_claim_creation", {"p_user": uid, "p_request": request_id}
+            )
+            is not True
+        ):
+            raise RuntimeError(
+                "Payment creation was already attempted. Check the existing payment before trying another purchase."
+            )
         data = provider.create_order(request_id, credits, funding_source)
     ident = data.get("id", "")
     if not re.fullmatch(r"[A-Z0-9]{1,36}", ident):
@@ -281,9 +290,71 @@ def capture(uid, request_id, row, rpc, allow_new_capture=True):
     )
 
 
-def reconcile_capture_event(event, headers, lookup, rpc):
-    """Authenticate a PayPal event and independently verify a completed payment.
-    Never initiate a capture, refund or new order from a webhook.
+def _webhook_order(order_id, lookup, lookup_reference):
+    """Find a stored intent when a signed callback arrives after a lost binding.
+
+    Args:
+        order_id: Validated provider order identifier from the verified callback.
+        lookup: Server-only lookup by provider order ID.
+        lookup_reference: Optional server lookup by independently fetched local UUID.
+
+    Returns:
+        Local row and optional cached provider order; no database mutation.
+
+    Raises:
+        ValueError: Provider reference or stored binding is inconsistent.
+        RuntimeError: Local intent is missing or ambiguous and delivery must retry.
+    """
+    rows = lookup(order_id)
+    data = None
+    if not rows and lookup_reference is not None:
+        data = provider.request("/v2/checkout/orders/" + order_id)
+        units = data.get("purchase_units")
+        if data.get("id") != order_id or not isinstance(units, list) or len(units) != 1:
+            raise ValueError("Provider order mismatch")
+        reference = units[0].get("custom_id")
+        if not isinstance(reference, str):
+            raise ValueError("Provider local reference missing")
+        UUID(reference)
+        rows = lookup_reference(reference)
+        if rows and any(row.get("id") != reference for row in rows):
+            raise ValueError("Local reference mismatch")
+    if not rows or len(rows) != 1:
+        raise RuntimeError(
+            "PayPal local order unavailable or ambiguous; notification must retry"
+        )
+    row = rows[0]
+    if row.get("provider") != "paypal" or row.get("provider_order_id") not in (
+        None,
+        order_id,
+    ):
+        raise ValueError("Order mismatch")
+    if row.get("provider_order_id") is None and (
+        row.get("status") != "pending"
+        or row.get("capture_id") is not None
+        or data is None
+    ):
+        raise ValueError("Unbound order is not recoverable")
+    return row, data
+
+
+def reconcile_capture_event(event, headers, lookup, rpc, lookup_reference=None):
+    """Reconcile a signed payment/refund without initiating a provider mutation.
+
+    Args:
+        event: Parsed provider notification, requiring signature verification.
+        headers: Original verification headers.
+        lookup: Server lookup by provider order ID.
+        rpc: Server-only credit and binding operations.
+        lookup_reference: Optional lookup by the local UUID from a trusted order GET.
+
+    Returns:
+        Reconciled, refunded or ignored status.
+
+    Raises:
+        PermissionError: Notification signature is invalid.
+        ValueError: Provider or stored purchase evidence does not match.
+        RuntimeError: Local state is unavailable and delivery must retry.
     """
     from live_checkout import verify_capture
 
@@ -332,16 +403,15 @@ def reconcile_capture_event(event, headers, lookup, rpc):
             or not re.fullmatch(r"[A-Z0-9]{1,36}", order_id)
         ):
             raise ValueError("Refund order identity unavailable")
-        rows = lookup(order_id)
-        if len(rows) != 1:
-            raise RuntimeError("Refund local order unavailable or ambiguous")
-        row = rows[0]
-        if row.get("provider_order_id") != order_id or row.get("capture_id") not in (
+        row, _ = _webhook_order(order_id, lookup, lookup_reference)
+        if row.get("capture_id") not in (
             None,
             capture_id,
         ):
             raise ValueError("Refund order mismatch")
-        result = reconcile(row, rpc, expected_refund=refund_id)
+        result = reconcile(
+            row, rpc, expected_refund=refund_id, provider_order_id=order_id
+        )
         return {"status": "refund_reconciled", **result}
     if event.get("event_type") != "PAYMENT.CAPTURE.COMPLETED":
         return {"status": "ignored"}
@@ -358,14 +428,7 @@ def reconcile_capture_event(event, headers, lookup, rpc):
         or not re.fullmatch(r"[A-Z0-9]{1,36}", capture_id)
     ):
         raise ValueError("Invalid provider identifiers")
-    rows = lookup(order_id)
-    if not rows:
-        return {"status": "unmatched"}
-    if len(rows) != 1:
-        raise ValueError("Ambiguous local order")
-    row = rows[0]
-    if row.get("provider") != "paypal" or row.get("provider_order_id") != order_id:
-        raise ValueError("Order mismatch")
+    row, data = _webhook_order(order_id, lookup, lookup_reference)
     if row.get("status") == "refunded":
         return {"status": "already_refunded"}
     if (
@@ -382,7 +445,8 @@ def reconcile_capture_event(event, headers, lookup, rpc):
         row["amount_cents"],
         os.environ["PAYPAL_LIVE_MERCHANT_ID"],
     )
-    data = provider.request("/v2/checkout/orders/" + order_id)
+    if data is None:
+        data = provider.request("/v2/checkout/orders/" + order_id)
     # A delayed completion notification must never restore refunded credits.
     units = data.get("purchase_units")
     payments = (
@@ -396,11 +460,22 @@ def reconcile_capture_event(event, headers, lookup, rpc):
     ):
         from paypal_refunds import reconcile
 
-        result = reconcile(row, rpc)
+        result = reconcile(row, rpc, provider_order_id=order_id)
         return {"status": "refund_reconciled", **result}
     verified = verify_capture(order, data)
     if verified["capture_id"] != capture_id:
         raise ValueError("Capture event mismatch")
+    if row.get("provider_merchant_id") not in (None, order.merchant_id):
+        raise ValueError("Stored merchant mismatch")
+    if row.get("provider_order_id") is None:
+        rpc(
+            "kishin_live_bind_order",
+            {
+                "p_user": row["user_id"],
+                "p_request": row["id"],
+                "p_provider_order": order_id,
+            },
+        )
     rpc(
         "kishin_live_settle",
         {

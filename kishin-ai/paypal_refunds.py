@@ -8,13 +8,14 @@ import paypal_live_adapter as provider
 from live_checkout import Order, money_cents, verify_capture
 
 
-def reconcile(row, rpc, expected_refund=None):
+def reconcile(row, rpc, expected_refund=None, provider_order_id=None):
     """Verify a completed-refund snapshot before changing any credits.
 
     Args:
         row: Server-fetched local PayPal order, never browser receipt data.
         rpc: Server-only database RPC callable.
         expected_refund: Notification or owner-selected receipt that must be present.
+        provider_order_id: Signed-webhook order ID for a lost local binding.
 
     Returns:
         Atomic reconciliation result with current balance and refund totals.
@@ -24,18 +25,24 @@ def reconcile(row, rpc, expected_refund=None):
         RuntimeError: Refund snapshot is incomplete and must be retried.
     """
     merchant = os.environ["PAYPAL_LIVE_MERCHANT_ID"]
+    ident = row.get("provider_order_id") or provider_order_id
     if (
         row.get("provider") != "paypal"
         or row.get("status") not in ("pending", "verified", "refunded")
         or row.get("policy_version") != "2026-12-11-final-sale"
         or not row.get("policy_accepted_at")
         or row.get("provider_merchant_id") not in (None, merchant)
-        or not isinstance(row.get("provider_order_id"), str)
-        or not re.fullmatch(r"[A-Z0-9]{1,36}", row["provider_order_id"])
+        or not isinstance(ident, str)
+        or not re.fullmatch(r"[A-Z0-9]{1,36}", ident)
+        or (provider_order_id is not None and ident != provider_order_id)
+        or (
+            row.get("provider_order_id") is None
+            and (row.get("status") != "pending" or row.get("capture_id") is not None)
+        )
     ):
         raise ValueError("Refund order mismatch")
     order = Order(
-        row["provider_order_id"],
+        ident,
         row["id"],
         row["user_id"],
         row["credits"],
@@ -111,6 +118,17 @@ def reconcile(row, rpc, expected_refund=None):
         or capture_status not in ("REFUNDED", "PARTIALLY_REFUNDED")
     ):
         raise RuntimeError("Refund snapshot is incomplete")
+    if row.get("provider_order_id") is None:
+        # No credits are granted by binding. If the following batch fails, the
+        # verified binding remains recoverable and no temporary credits escape.
+        rpc(
+            "kishin_live_bind_order",
+            {
+                "p_user": row["user_id"],
+                "p_request": row["id"],
+                "p_provider_order": ident,
+            },
+        )
     return rpc(
         "kishin_paypal_reconcile_refunds",
         {

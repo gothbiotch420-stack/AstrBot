@@ -288,7 +288,7 @@ def reconcile(raw_body, signature, lookup, rpc):
     UUID(reference)
     rows = lookup(reference)
     if not rows:
-        return {"status": "unmatched"}
+        raise RuntimeError("Square local order unavailable; notification must retry")
     if len(rows) != 1:
         raise ValueError("Ambiguous Square order")
     row = rows[0]

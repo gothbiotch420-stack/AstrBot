@@ -58,7 +58,7 @@ class Flow(unittest.TestCase):
             create.assert_not_called()
 
     def test_order_bound_before_redirect(self):
-        rpc = Mock(side_effect=[ROW, ROW])
+        rpc = Mock(side_effect=[ROW, True, ROW])
         with (
             patch.object(svc, "release_ready", return_value=True),
             patch.object(
@@ -136,7 +136,7 @@ class Flow(unittest.TestCase):
 
     def test_venmo_choice_and_policy_are_reserved_before_provider_creation(self):
         row = {**ROW, "paypal_funding_source": "venmo"}
-        rpc = Mock(side_effect=[row, row])
+        rpc = Mock(side_effect=[row, True, row])
         with (
             patch.object(svc, "release_ready", return_value=True),
             patch.dict(svc.os.environ, {"KISHIN_VENMO_APPROVED": "yes"}),
@@ -180,7 +180,18 @@ class Flow(unittest.TestCase):
             ),
         ):
             with self.assertRaises(RuntimeError):
-                svc.create(UID, REQ, 25, Mock(side_effect=[ROW, ROW]))
+                svc.create(UID, REQ, 25, Mock(side_effect=[ROW, True, ROW]))
+
+    def test_unbound_creation_requires_one_time_claim_before_provider_call(self):
+        rpc = Mock(side_effect=[ROW, False])
+        with (
+            patch.object(svc, "release_ready", return_value=True),
+            patch.object(svc.provider, "create_order") as create,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "already attempted"):
+                svc.create(UID, REQ, 25, rpc)
+            create.assert_not_called()
+        self.assertEqual(rpc.call_args.args[0], "kishin_paypal_claim_creation")
 
 
 if __name__ == "__main__":

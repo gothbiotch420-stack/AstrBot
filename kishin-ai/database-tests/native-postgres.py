@@ -463,6 +463,27 @@ class ConcurrentLedger(unittest.TestCase):
 class ConcurrentPayPalLedger(ConcurrentLedger):
     provider = "paypal"
 
+    def test_competing_creation_attempts_have_one_winner(self):
+        self.sql(
+            f"delete from public.kishin_live_checkout_orders where id='{self.order}';"
+        )
+        self.sql(
+            f"set role service_role; select public.kishin_paypal_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','MERCHANT123','paypal');"
+        )
+        claim = (
+            f"select public.kishin_paypal_claim_creation('{self.user}','{self.order}');"
+        )
+        results = self.parallel([claim] * 8)
+        self.assertTrue(all(ok for ok, _ in results), results)
+        self.assertEqual(sum(value == "t" for _, value in results), 1, results)
+        self.assertEqual(sum(value == "f" for _, value in results), 7, results)
+        self.assertEqual(
+            self.sql(
+                f"select count(*) from public.kishin_live_credit_events where order_id='{self.order}';"
+            ),
+            "0",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(argv=["native-postgres"], verbosity=2)

@@ -324,6 +324,13 @@ class SquareFlow(unittest.TestCase):
             self.operations.index("kishin_live_settle"),
         )
 
+    def test_missing_local_order_keeps_webhook_retryable_without_mutations(self):
+        body, signature = self.notification()
+        with self.assertRaisesRegex(RuntimeError, "must retry"):
+            svc.reconcile(body, signature, lambda ref: [], self.rpc)
+        self.rpc.assert_not_called()
+        self.assertTrue(all(not op.startswith("POST ") for op in self.operations))
+
     def test_bad_signature_has_no_provider_or_ledger_effect(self):
         body, _ = self.notification()
         lookup = Mock()
