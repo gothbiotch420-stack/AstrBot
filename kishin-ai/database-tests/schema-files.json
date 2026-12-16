@@ -11,5 +11,6 @@
   "launch_budget_status.sql",
   "../supabase/migrations/20261215030450_kishin_square_orders.sql",
   "../supabase/migrations/20261215215716_kishin_square_partial_refunds.sql",
-  "../supabase/migrations/20261216030611_kishin_paypal_funding.sql"
+  "../supabase/migrations/20261216030611_kishin_paypal_funding.sql",
+  "../supabase/migrations/20261216032726_kishin_paypal_partial_refunds.sql"
 ]

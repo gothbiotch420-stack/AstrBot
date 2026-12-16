@@ -58,8 +58,20 @@ def money_cents(money):
         raise ValueError("Invalid amount")
 
 
-def verify_capture(order, provider_order):
-    """Verify trusted GET /v2/checkout/orders/{id} response against a locally stored order."""
+def verify_capture(order, provider_order, *, allow_refunded=False):
+    """Verify a trusted order GET against a stored customer purchase.
+
+    Args:
+        order: Authenticated, locally stored purchase metadata.
+        provider_order: Server-fetched PayPal order response.
+        allow_refunded: Permit refund states only for atomic refund reconciliation.
+
+    Returns:
+        Verified capture identity and fixed package amounts.
+
+    Raises:
+        ValueError: Customer, seller, amount or payment state does not match.
+    """
     if (
         not isinstance(order, Order)
         or not ID.fullmatch(order.order_id)
@@ -95,7 +107,12 @@ def verify_capture(order, provider_order):
         raise ValueError("Unexpected captures")
     cap = captures[0]
     if (
-        cap.get("status") != "COMPLETED"
+        cap.get("status")
+        not in (
+            ("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")
+            if allow_refunded
+            else ("COMPLETED",)
+        )
         or cap.get("final_capture") is not True
         or not isinstance(cap.get("id"), str)
         or not ID.fullmatch(cap["id"])

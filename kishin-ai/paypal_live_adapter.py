@@ -31,10 +31,12 @@ def request(path, method="GET", body=None, request_id=None):
     elif not live_ready():
         raise RuntimeError("Live checkout gates are not satisfied")
     if not re.fullmatch(
-        r"/(?:v2/checkout/orders(?:/[A-Z0-9]{1,36}(?:/capture)?)?|v1/notifications/verify-webhook-signature|v2/payments/refunds/[A-Z0-9]{1,36})",
+        r"/(?:v2/checkout/orders(?:/[A-Z0-9]{1,36}(?:/capture)?)?|v1/notifications/verify-webhook-signature|v2/payments/(?:refunds|captures)/[A-Z0-9]{1,36})",
         path,
     ):
         raise ValueError("Unsupported provider endpoint")
+    if "/v2/payments/" in path and method != "GET":
+        raise ValueError("Payment reconciliation is read-only")
     auth = base64.b64encode(
         (
             os.environ["PAYPAL_LIVE_CLIENT_ID"]

@@ -23,6 +23,8 @@ ARGS = parser.parse_args()
 
 
 class ConcurrentLedger(unittest.TestCase):
+    provider = "square"
+
     @classmethod
     def setUpClass(cls):
         cls.bin = ARGS.pg_bin.resolve()
@@ -181,12 +183,21 @@ class ConcurrentLedger(unittest.TestCase):
     def setUp(self):
         self.user, self.order = str(uuid4()), str(uuid4())
         self.payment = "FIXTURE_" + self.order.replace("-", "")
+        self.provider_order = self.payment
         self.sql(
             f"insert into auth.users(id,email) values('{self.user}','native@example.invalid');"
         )
-        self.sql(
-            f"set role service_role; select public.kishin_square_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','LOCATION123','MERCHANT123');"
-        )
+        if self.provider == "paypal":
+            self.payment = "C" + self.order.replace("-", "").upper()
+            self.provider_order = "O" + self.order.replace("-", "").upper()
+            self.sql(
+                f"set role service_role; select public.kishin_paypal_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','MERCHANT123','paypal');"
+                f"select public.kishin_live_bind_order('{self.user}','{self.order}','{self.provider_order}');"
+            )
+        else:
+            self.sql(
+                f"set role service_role; select public.kishin_square_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','LOCATION123','MERCHANT123');"
+            )
 
     def parallel(self, statements):
         """Start eight independent database clients together.
@@ -233,7 +244,7 @@ class ConcurrentLedger(unittest.TestCase):
     def settle(self):
         """Prepare a purchased balance for spend/refund races."""
         self.sql(
-            f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.payment}'); select public.kishin_live_settle('{self.order}','{self.payment}','{self.payment}',499,25);"
+            f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.provider_order}'); select public.kishin_live_settle('{self.order}','{self.provider_order}','{self.payment}',499,25);"
         )
 
     def refund(self, receipts):
@@ -246,6 +257,8 @@ class ConcurrentLedger(unittest.TestCase):
             SQL invoking the atomic refund batch.
         """
         encoded = json.dumps(receipts)
+        if self.provider == "paypal":
+            return f"select public.kishin_paypal_reconcile_refunds('{self.order}','{self.provider_order}','{self.payment}','{encoded}');"
         return f"select public.kishin_square_reconcile_refunds('{self.order}','{self.payment}','{encoded}');"
 
     def spend(self):
@@ -258,11 +271,11 @@ class ConcurrentLedger(unittest.TestCase):
 
     def test_duplicate_settlement_credits_once(self):
         self.sql(
-            f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.payment}');"
+            f"set role service_role; select public.kishin_live_bind_order('{self.user}','{self.order}','{self.provider_order}');"
         )
         results = self.parallel(
             [
-                f"select public.kishin_live_settle('{self.order}','{self.payment}','{self.payment}',499,25);"
+                f"select public.kishin_live_settle('{self.order}','{self.provider_order}','{self.payment}',499,25);"
             ]
             * 8
         )
@@ -309,7 +322,7 @@ class ConcurrentLedger(unittest.TestCase):
         )
         self.assertEqual(
             self.sql(
-                f"select count(*) from public.kishin_square_refund_receipts where order_id='{self.order}';"
+                f"select count(*) from public.kishin_{self.provider}_refund_receipts where order_id='{self.order}';"
             ),
             "1",
         )
@@ -339,7 +352,7 @@ class ConcurrentLedger(unittest.TestCase):
         )
         self.assertEqual(
             self.sql(
-                f"select count(*) from public.kishin_square_refund_receipts where order_id='{self.order}';"
+                f"select count(*) from public.kishin_{self.provider}_refund_receipts where order_id='{self.order}';"
             ),
             "2",
         )
@@ -372,6 +385,10 @@ class ConcurrentLedger(unittest.TestCase):
             ),
             f"{1 - spent},{24 + spent}",
         )
+
+
+class ConcurrentPayPalLedger(ConcurrentLedger):
+    provider = "paypal"
 
 
 if __name__ == "__main__":

@@ -1207,11 +1207,8 @@ class Preview(BaseHTTPRequestHandler):
                 if not rows:return self.js(404,{"error":"Order not found"})
                 row=rows[0]
                 if row["provider"]!="paypal" or row["status"] not in ("verified","refunded") or not row.get("capture_id"):return self.js(409,{"error":"Only captured PayPal orders can be reconciled here"})
-                from live_checkout import Order
-                from paypal_live_adapter import verify_full_refund
-                order=Order(row["provider_order_id"],row["id"],row["user_id"],row["credits"],row["amount_cents"],os.environ.get("PAYPAL_LIVE_MERCHANT_ID",""))
-                verified=verify_full_refund(order,refund,row["capture_id"])
-                return self.js(200,credit_rpc("kishin_live_record_refund",{"p_order":ident,"p_capture":verified["capture_id"],"p_refund":verified["refund_id"],"p_cents":verified["amount_cents"]}))
+                from paypal_refunds import reconcile
+                return self.js(200,reconcile(row,credit_rpc,expected_refund=refund))
             if a=="owner_moderation_state":
                 return self.js(200,moderation())
             if a in ("owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit"):

@@ -119,7 +119,7 @@ def capture(uid, request_id, row, rpc, allow_new_capture=True):
         or row.get("user_id") != uid
         or row.get("provider") != "paypal"
         or not re.fullmatch(r"[A-Z0-9]{1,36}", row.get("provider_order_id") or "")
-        or row.get("status") not in ("pending", "verified")
+        or row.get("status") not in ("pending", "verified", "refunded")
     ):
         raise ValueError("Order mismatch")
     if row.get("policy_version") != "2026-12-11-final-sale" or not row.get(
@@ -134,12 +134,29 @@ def capture(uid, request_id, row, rpc, allow_new_capture=True):
         row["amount_cents"],
         os.environ["PAYPAL_LIVE_MERCHANT_ID"],
     )
+    data = provider.request("/v2/checkout/orders/" + order.order_id)
+    units = data.get("purchase_units")
+    payments = (
+        units[0].get("payments", {})
+        if isinstance(units, list) and len(units) == 1
+        else {}
+    )
+    if (
+        row["status"] == "refunded"
+        or payments.get("refunds")
+        or any(
+            c.get("status") in ("PARTIALLY_REFUNDED", "REFUNDED")
+            for c in payments.get("captures", [])
+        )
+    ):
+        from paypal_refunds import reconcile
+
+        return reconcile(row, rpc)["live_balance"]
     if allow_new_capture and release_ready() and row["status"] == "pending":
         result = provider.capture_order(order)
     else:
         # Pausing sales must not strand a completed payment. A GET can verify
         # an existing capture but cannot initiate a new charge.
-        data = provider.request("/v2/checkout/orders/" + order.order_id)
         if data.get("status") != "COMPLETED":
             raise RuntimeError(
                 "Payment not completed; new payment capture is unavailable"
@@ -165,6 +182,60 @@ def reconcile_capture_event(event, headers, lookup, rpc):
 
     if not isinstance(event, dict) or not provider.verify_webhook(event, headers):
         raise PermissionError("Webhook signature invalid")
+    if event.get("event_type") == "PAYMENT.CAPTURE.REFUNDED":
+        from paypal_refunds import reconcile
+
+        resource = event.get("resource", {})
+        refund_id = resource.get("id") if isinstance(resource, dict) else None
+        if not isinstance(refund_id, str) or not re.fullmatch(
+            r"[A-Z0-9]{1,36}", refund_id
+        ):
+            raise ValueError("Invalid refund identifier")
+        # Parse only the fixed provider capture path. Never follow event URLs.
+        capture_ids = set()
+        for link in resource.get("links", []):
+            if link.get("rel") != "up":
+                continue
+            url = urlsplit(link.get("href", ""))
+            match = re.fullmatch(r"/v2/payments/captures/([A-Z0-9]{1,36})", url.path)
+            if (
+                match
+                and url.scheme == "https"
+                and url.hostname in ("api-m.paypal.com", "api.paypal.com")
+                and not url.username
+                and not url.password
+                and url.port in (None, 443)
+                and not url.query
+                and not url.fragment
+                and link.get("method") == "GET"
+            ):
+                capture_ids.add(match[1])
+        if len(capture_ids) != 1:
+            raise ValueError("Invalid refund capture link")
+        capture_id = capture_ids.pop()
+        captured = provider.request("/v2/payments/captures/" + capture_id)
+        order_id = (
+            captured.get("supplementary_data", {})
+            .get("related_ids", {})
+            .get("order_id")
+        )
+        if (
+            captured.get("id") != capture_id
+            or not isinstance(order_id, str)
+            or not re.fullmatch(r"[A-Z0-9]{1,36}", order_id)
+        ):
+            raise ValueError("Refund order identity unavailable")
+        rows = lookup(order_id)
+        if len(rows) != 1:
+            raise RuntimeError("Refund local order unavailable or ambiguous")
+        row = rows[0]
+        if row.get("provider_order_id") != order_id or row.get("capture_id") not in (
+            None,
+            capture_id,
+        ):
+            raise ValueError("Refund order mismatch")
+        result = reconcile(row, rpc, expected_refund=refund_id)
+        return {"status": "refund_reconciled", **result}
     if event.get("event_type") != "PAYMENT.CAPTURE.COMPLETED":
         return {"status": "ignored"}
     resource = event.get("resource", {})
@@ -204,9 +275,23 @@ def reconcile_capture_event(event, headers, lookup, rpc):
         row["amount_cents"],
         os.environ["PAYPAL_LIVE_MERCHANT_ID"],
     )
-    verified = verify_capture(
-        order, provider.request("/v2/checkout/orders/" + order_id)
+    data = provider.request("/v2/checkout/orders/" + order_id)
+    # A delayed completion notification must never restore refunded credits.
+    units = data.get("purchase_units")
+    payments = (
+        units[0].get("payments", {})
+        if isinstance(units, list) and len(units) == 1
+        else {}
     )
+    if payments.get("refunds") or any(
+        c.get("status") in ("PARTIALLY_REFUNDED", "REFUNDED")
+        for c in payments.get("captures", [])
+    ):
+        from paypal_refunds import reconcile
+
+        result = reconcile(row, rpc)
+        return {"status": "refund_reconciled", **result}
+    verified = verify_capture(order, data)
     if verified["capture_id"] != capture_id:
         raise ValueError("Capture event mismatch")
     rpc(
