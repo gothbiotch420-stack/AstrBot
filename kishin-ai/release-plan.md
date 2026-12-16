@@ -16,9 +16,9 @@ Status: prepared for review; no production mutation or deployment authorized by 
 | Supabase project | sfrdumrhbpnhmhkjzeia |
 | Last production migration | 20261213161523 restrict_internal_sequence_client_privileges |
 | Candidate ancestry | Production commit is the development branch merge base |
-| Native evidence | Owner ran the preceding candidate's 18 tests: passed in 24.169 seconds |
+| Native evidence | All 20 scenarios passed in GitHub run 49871553684 at 8034b40; prior owner-run 18 also passed |
 
-Read-only review confirmed the PayPal-only live ledger, acknowledged-policy wrapper, closure routines, RLS and server-only mutation privileges. No row contents or credentials were exported. Recheck current state immediately before a release; these observations are not a future-state guarantee. Local Docker is unavailable, so an actual container build has not been verified here.
+Read-only review confirmed the PayPal-only live ledger, acknowledged-policy wrapper, closure routines, RLS and server-only mutation privileges. No row contents or credentials were exported. Recheck current state immediately before a release; these observations are not a future-state guarantee. Local Docker is unavailable, but GitHub Actions run 49871553684 successfully built the existing Dockerfile at candidate 8034b40d889a9a9fb6ed06fd7e7276617c3c8449. The image was not pushed or deployed. This proves build completion at that dependency resolution, not runtime readiness or reproducibility of future unpinned dependencies.
 
 ## Migration scope and order
 
@@ -43,7 +43,7 @@ The disposable upgrade rehearsal starts with the verified production policy sche
 - Freeze a reviewed candidate commit and migration hashes. Confirm the live commit, workspace, free plan, disabled auto-deploy and migration history again.
 - Confirm free build capacity before triggering a build. Stop if completing the rollout would require a paid plan, paid build option or overage.
 - Preserve and verify an owner-controlled recovery copy of affected customer and payment data, with a tested restore procedure. No customer backup has been created during this review. Keep credentials and customer exports out of Git, chat and shared artifacts; use a free, protected owner-approved destination.
-- Finish native coverage for the newly added legacy/current refund races. The earlier 18-test result stays recorded; the new two cases are not covered by it. `NativeDatabaseTests.command --legacy-refunds-only` selects those two; the full suite now has 20 scenarios.
+- Preserve the passing full 20-scenario native evidence from GitHub run 49871553684 (25.987 seconds). Rerun relevant checks if the candidate changes; the earlier owner-run 18-test result stays recorded as historical evidence.
 - Keep KISHIN_LIVE_CHECKOUT off and retain all unapproved release gates as unapproved. Keep public registration private and do not advertise checkout. Do not remove credentials needed for read-only reconciliation.
 - Verify all four payment methods, actual merchant/service eligibility, callback delivery, account/session/privacy flows, policy approval and sustainable free inference capacity before commercial activation. Synthetic tests and an Apple Pay domain verification do not replace these checks.
 
