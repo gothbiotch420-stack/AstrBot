@@ -6,6 +6,9 @@ on:
       - 'kishin-ai/**'
       - 'supabase/migrations/**'
       - 'Dockerfile'
+      - '.dockerignore'
+      - 'pyproject.toml'
+      - 'uv.lock'
       - '.github/workflows/kishin-offline-regression.yml'
   pull_request:
     branches: [kishin-ai]
@@ -13,6 +16,9 @@ on:
       - 'kishin-ai/**'
       - 'supabase/migrations/**'
       - 'Dockerfile'
+      - '.dockerignore'
+      - 'pyproject.toml'
+      - 'uv.lock'
       - '.github/workflows/kishin-offline-regression.yml'
   workflow_dispatch:
 permissions:
@@ -39,7 +45,7 @@ jobs:
           result=subprocess.run(['git','diff','--name-only','HEAD^','HEAD'],capture_output=True,text=True)
           rebuild=(os.environ['EVENT_NAME']=='workflow_dispatch' or result.returncode!=0)
           for path in result.stdout.splitlines():
-              if path in ('Dockerfile','.github/workflows/kishin-offline-regression.yml','pyproject.toml','uv.lock') or re.fullmatch(r'kishin-ai/[^/]+[.](py|js|html)',path):
+              if path in ('Dockerfile','.dockerignore','.github/workflows/kishin-offline-regression.yml','pyproject.toml','uv.lock') or re.fullmatch(r'kishin-ai/[^/]+[.](py|js|html)',path):
                   rebuild=True
           with open(os.environ['GITHUB_OUTPUT'],'a') as output:
               output.write('container='+str(rebuild).lower()+'\n')
@@ -110,3 +116,58 @@ jobs:
           persist-credentials: false
       - name: Build the existing application image without pushing it
         run: docker build --tag kishin-release-check:${{ github.sha }} .
+      - name: Start the image and verify public and private routes
+        env:
+          IMAGE: kishin-release-check:${{ github.sha }}
+        run: |
+          docker run --rm --network none -i --entrypoint python "$IMAGE" - <<'PY'
+          import subprocess
+          import sys
+          import time
+          from urllib.error import URLError
+          from urllib.request import ProxyHandler, build_opener
+
+          env = {
+              "PORT": "10000",
+              "KISHIN_TEST_PASSWORD": "synthetic-runtime-password",
+              "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+              "CLOUDFLARE_API_TOKEN": "synthetic-runtime-token",
+              "KISHIN_FREE_PLAN_CONFIRMED": "yes",
+          }
+          opener = build_opener(ProxyHandler({}))
+          base = "http://127.0.0.1:10000"
+          server = subprocess.Popen([sys.executable, "kishin-ai/start-preview.py"], env=env)
+          try:
+              for _ in range(40):
+                  if server.poll() is not None:
+                      raise RuntimeError(f"Application exited with status {server.returncode}")
+                  try:
+                      with opener.open(base + "/health", timeout=1) as response:
+                          assert response.read() == b"OK"
+                      break
+                  except URLError as exc:
+                      if not isinstance(exc.reason, ConnectionRefusedError):
+                          raise
+                      time.sleep(0.25)
+              else:
+                  raise RuntimeError("Application did not become healthy")
+
+              for path, marker in {
+                  "/": b'<title>KISHIN AI</title>',
+                  "/owner": b'<title>KISHIN AI | Owner</title>',
+                  "/auth/callback": b'<title>KISHIN AI | Account confirmation</title>',
+                  "/policies": b'<title>KISHIN AI | Customer policies</title>',
+              }.items():
+                  with opener.open(base + path, timeout=2) as response:
+                      body = response.read()
+                      assert marker in body, f"Unexpected page served at {path}"
+                      assert b'id="ownerPanel"' not in body, f"Owner panel exposed at {path}"
+              for path in ("/square-wallet.js", "/paypal-checkout.js", "/customer-privacy.js"):
+                  with opener.open(base + path, timeout=2) as response:
+                      assert response.headers.get_content_type() == "application/javascript", path
+                      assert response.read(), f"Empty script at {path}"
+              print("Application health, customer routes and owner sign-in page passed")
+          finally:
+              server.terminate()
+              server.wait(timeout=5)
+          PY
