@@ -158,8 +158,8 @@ def verify_webhook_signature(raw_body, signature, notification_url, signature_ke
         return False
 
 
-def verify_full_refund(order, refund_id, refund, payment, location):
-    """Verify a completed full refund from independently retrieved provider data.
+def verify_refund(order, refund_id, refund, payment, location):
+    """Verify a completed refund from independently retrieved provider data.
 
     Args:
         order: Stored customer order.
@@ -169,7 +169,7 @@ def verify_full_refund(order, refund_id, refund, payment, location):
         location: Server-fetched location object.
 
     Returns:
-        Bound full refund identifiers and amount for atomic reconciliation.
+        Bound refund identifier and individual amount for atomic reconciliation.
 
     Raises:
         ValueError: Refund, payment, location, or stored order is inconsistent.
@@ -199,9 +199,11 @@ def verify_full_refund(order, refund_id, refund, payment, location):
             not isinstance(money, dict)
             or money.get("currency") != "USD"
             or type(money.get("amount")) is not int
-            or money["amount"] != order.amount_cents
+            or not 0 < money["amount"] <= order.amount_cents
         ):
-            raise ValueError("Square full refund amount mismatch")
+            raise ValueError("Square refund amount mismatch")
+    if refund["amount_money"]["amount"] > payment["refunded_money"]["amount"]:
+        raise ValueError("Square refund exceeds provider total")
     if (
         not isinstance(payment.get("refund_ids"), list)
         or refund_id not in payment["refund_ids"]
@@ -210,5 +212,5 @@ def verify_full_refund(order, refund_id, refund, payment, location):
     return {
         "refund_id": refund_id,
         "capture_id": order.payment_id,
-        "amount_cents": order.amount_cents,
+        "amount_cents": refund["amount_money"]["amount"],
     }

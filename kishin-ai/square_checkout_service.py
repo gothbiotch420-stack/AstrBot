@@ -13,12 +13,79 @@ import square_live_adapter as provider
 from live_checkout import PACKAGES
 from square_verification import (
     SquareOrder,
-    verify_full_refund,
     verify_payment,
+    verify_refund,
     verify_webhook_signature,
 )
 
 POLICY = "2026-12-11-final-sale"
+
+
+def reconcile_refunds(order, payment, location, rpc):
+    """Verify all completed refunds and reconcile their snapshot atomically.
+
+    Args:
+        order: Stored customer/payment binding.
+        payment: Independently retrieved Square payment.
+        location: Independently retrieved merchant location.
+        rpc: Trusted server-only ledger callable.
+
+    Returns:
+        Verified current balance and refund marker, without sending money.
+
+    Raises:
+        ValueError: Refund IDs, amounts, linkage or provider totals disagree.
+    """
+    identifiers = payment.get("refund_ids")
+    if not isinstance(identifiers, list) or not 1 <= len(identifiers) <= 100:
+        raise ValueError("Square refund identifiers missing")
+    if any(
+        not isinstance(i, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", i)
+        for i in identifiers
+    ):
+        raise ValueError("Invalid Square refund identifier")
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("Duplicate Square refund identifier")
+    receipts = []
+    for ident in identifiers:
+        refund = provider.request("/v2/refunds/" + ident).get("refund")
+        if (
+            not isinstance(refund, dict)
+            or refund.get("id") != ident
+            or refund.get("payment_id") != order.payment_id
+        ):
+            raise ValueError("Square refund mismatch")
+        if refund.get("status") in ("PENDING", "FAILED", "REJECTED"):
+            continue
+        receipts.append(verify_refund(order, ident, refund, payment, location))
+    total = payment.get("refunded_money")
+    if (
+        not receipts
+        or not isinstance(total, dict)
+        or type(total.get("amount")) is not int
+        or total.get("currency") != "USD"
+        or sum(r["amount_cents"] for r in receipts) != total["amount"]
+    ):
+        raise ValueError("Square refund snapshot is incomplete")
+    result = rpc(
+        "kishin_square_reconcile_refunds",
+        {
+            "p_order": order.reference,
+            "p_payment": order.payment_id,
+            "p_refunds": [
+                {"refund_id": r["refund_id"], "amount_cents": r["amount_cents"]}
+                for r in receipts
+            ],
+        },
+    )
+    if (
+        not isinstance(result, dict)
+        or type(result.get("live_balance")) is not int
+        or result["live_balance"] < 0
+        or result.get("refund_reconciled") is not True
+    ):
+        raise ValueError("Refund reconciliation is pending")
+    return {"order": order.reference, **result}
 
 
 def pay(
@@ -142,9 +209,10 @@ def pay(
     order = SquareOrder(
         request_id, uid, ident, credits, PACKAGES[credits], location_id, merchant
     )
-    verified = verify_payment(
-        order, provider.request("/v2/payments/" + ident).get("payment"), location
-    )
+    payment = provider.request("/v2/payments/" + ident).get("payment")
+    if isinstance(payment, dict) and payment.get("refund_ids"):
+        return reconcile_refunds(order, payment, location, rpc)
+    verified = verify_payment(order, payment, location)
     balance = rpc(
         "kishin_live_settle",
         {
@@ -252,18 +320,11 @@ def reconcile(raw_body, signature, lookup, rpc):
         row["provider_merchant_id"],
     )
     if refund_event:
-        verified_refund = verify_full_refund(
-            order, refund_id, refund, payment, location
-        )
-        rpc(
-            "kishin_square_reconcile_refund",
-            {
-                "p_order": reference,
-                "p_payment": ident,
-                "p_refund": verified_refund["refund_id"],
-                "p_cents": verified_refund["amount_cents"],
-            },
-        )
+        verify_refund(order, refund_id, refund, payment, location)
+        reconcile_refunds(order, payment, location, rpc)
+        return {"status": "refund_reconciled"}
+    if payment.get("refund_ids"):
+        reconcile_refunds(order, payment, location, rpc)
         return {"status": "refund_reconciled"}
     terminal = payment.get("status") in ("FAILED", "CANCELED")
     if terminal and row["status"] != "pending":
@@ -322,7 +383,7 @@ def recover(uid, request_id, row, rpc):
         or row.get("id") != request_id
         or row.get("user_id") != uid
         or row.get("provider") != "square"
-        or row.get("status") not in ("pending", "verified")
+        or row.get("status") not in ("pending", "verified", "refunded")
         or row.get("policy_version") != POLICY
         or not row.get("policy_accepted_at")
     ):
@@ -348,6 +409,8 @@ def recover(uid, request_id, row, rpc):
     )
     location = provider.request("/v2/locations/" + location_id).get("location")
     payment = provider.request("/v2/payments/" + ident).get("payment")
+    if isinstance(payment, dict) and payment.get("refund_ids"):
+        return reconcile_refunds(order, payment, location, rpc)
     if isinstance(payment, dict) and payment.get("status") in ("FAILED", "CANCELED"):
         if row["status"] != "pending":
             raise ValueError("Square terminal status conflicts with settled order")

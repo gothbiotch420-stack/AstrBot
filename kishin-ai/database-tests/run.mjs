@@ -7,9 +7,9 @@ const root = new URL('../', import.meta.url);
 const migrations = [
   'live_checkout_ledger.sql', 'live_order_intents.sql', 'live_fulfillment.sql',
   'live_refunds.sql', 'customer_privacy.sql', 'customer_privacy_v2.sql',
-  'customer_privacy_v3.sql', 'database-tests/closure-schema.sql', 'launch_budget.sql', 'launch_budget_status.sql', '../supabase/migrations/20261215030450_kishin_square_orders.sql',
+  'customer_privacy_v3.sql', 'database-tests/closure-schema.sql', 'launch_budget.sql', 'launch_budget_status.sql', '../supabase/migrations/20261215030450_kishin_square_orders.sql', '../supabase/migrations/20261215215716_kishin_square_partial_refunds.sql',
 ];
-const tests = ['test_customer_isolation.sql', 'test_live_ledger.sql', 'test_live_fulfillment.sql', 'test_privacy_refunds.sql', 'database-tests/test-budget.sql', 'database-tests/test-preview-spend.sql', 'database-tests/test-account-closure.sql', 'database-tests/test-square-orders.sql'];
+const tests = ['test_customer_isolation.sql', 'test_live_ledger.sql', 'test_live_fulfillment.sql', 'test_privacy_refunds.sql', 'database-tests/test-budget.sql', 'database-tests/test-preview-spend.sql', 'database-tests/test-account-closure.sql', 'database-tests/test-square-orders.sql', 'database-tests/test-square-partial-refunds.sql', 'database-tests/test-square-refund-upgrade.sql'];
 let failed = 0;
 for (const test of tests) {
   const db = new PGlite();
@@ -17,6 +17,9 @@ for (const test of tests) {
   try {
     await db.exec(await readFile(base, 'utf8'));
     for (const file of migrations) {
+      if (test === 'database-tests/test-square-refund-upgrade.sql' && file.endsWith('_kishin_square_partial_refunds.sql')) {
+        await db.exec(await readFile(new URL('database-tests/refund-upgrade-fixture.sql', root), 'utf8'));
+      }
       stage = file;
       await db.exec(await readFile(new URL(file, root), 'utf8'));
     }

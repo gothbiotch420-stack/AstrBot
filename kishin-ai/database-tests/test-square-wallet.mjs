@@ -22,9 +22,9 @@ function fixture() {
     if (action === 'live_square_status') return {enabled: true, application_id: 'sq0idp-fixture', location_id: 'LOCATION123'};
     if (action === 'live_square_pay') {
       if (f.failPayment) throw Error('connection dropped');
-      return {live_balance: 25};
+      return {order: data.request_id, live_balance: 25};
     }
-    if (action === 'live_square_recover') return f.recoveryResult || {live_balance: 25};
+    if (action === 'live_square_recover') return f.recoveryResult || {order: data.request_id, live_balance: 25};
     throw Error('Unexpected API action');
   };
   f.wallet = new SquareWallet({api, storage, elements, getAccount: () => context.account, getPackage: () => context.credits,
@@ -106,6 +106,27 @@ test('verified terminal recovery unlocks a fresh purchase without a charge', asy
     assert.notEqual(f.wallet.pending().request_id, pending.request_id);
     assert.equal(f.calls.filter(call => call.action === 'live_square_pay').length, before);
   }
+});
+
+test('refund recovery shows the remaining balance and retires old payment widgets', async () => {
+  const f = fixture(); await f.wallet.load(); f.failPayment = true;
+  await f.cash.listener({detail: {tokenResult: {status: 'OK', token: 'fixture-token'}}});
+  f.recoveryResult = {order: f.wallet.pending().request_id, live_balance: 20, refund_reconciled: true};
+  await f.wallet.recover();
+  assert.match(f.elements.status.textContent, /Refund verified.*20/);
+  assert.equal(f.wallet.pending(), null);
+  assert.equal(f.elements.apple.disabled, true);
+  assert.equal(f.wallet.cash, null);
+  assert.equal(f.settled, 1);
+});
+
+test('a balance response for another order cannot clear refund recovery', async () => {
+  const f = fixture(); await f.wallet.load(); f.failPayment = true;
+  await f.cash.listener({detail: {tokenResult: {status: 'OK', token: 'fixture-token'}}});
+  f.recoveryResult = {order: 'wrong-order', live_balance: 20, refund_reconciled: true};
+  await assert.rejects(f.wallet.recover(), /verification is pending/);
+  assert.equal(f.wallet.pending().phase, 'submitted');
+  assert.equal(f.settled, 0);
 });
 
 test('incomplete or mismatched failure responses retain the pending payment', async () => {

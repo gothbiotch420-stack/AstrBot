@@ -80,9 +80,9 @@ class SquareFlow(unittest.TestCase):
         if name == "kishin_live_settle":
             self.row["status"] = "verified"
             return 25
-        if name == "kishin_square_reconcile_refund":
+        if name == "kishin_square_reconcile_refunds":
             self.row["status"] = "refunded"
-            return {"credits_revoked": 25}
+            return {"refund_reconciled": True, "live_balance": 0}
         raise AssertionError("Unexpected ledger call")
 
     def transport(self, path, method="GET", body=None):
@@ -354,7 +354,7 @@ class SquareFlow(unittest.TestCase):
         )
         self.assertEqual(
             [c.args[0] for c in self.rpc.call_args_list],
-            ["kishin_square_reconcile_refund"],
+            ["kishin_square_reconcile_refunds"],
         )
         self.assertFalse(any(op.startswith("POST") for op in self.operations))
 
@@ -370,6 +370,67 @@ class SquareFlow(unittest.TestCase):
         )
         lookup.assert_not_called()
         self.rpc.assert_not_called()
+
+    def test_partial_refund_recovery_uses_atomic_batch_without_charge(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        self.payment.update(
+            refunded_money={"amount": 100, "currency": "USD"}, refund_ids=["REFUND123"]
+        )
+        self.refund["amount_money"]["amount"] = 100
+        result = svc.recover(UID, REF, self.row, self.rpc)
+        self.assertTrue(result["refund_reconciled"])
+        self.rpc.assert_called_once_with(
+            "kishin_square_reconcile_refunds",
+            {
+                "p_order": REF,
+                "p_payment": "PAYMENT123",
+                "p_refunds": [{"refund_id": "REFUND123", "amount_cents": 100}],
+            },
+        )
+        self.assertFalse(any(op.startswith("POST") for op in self.operations))
+
+    def test_incomplete_refund_snapshot_never_calls_ledger(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        self.payment.update(
+            refunded_money={"amount": 499, "currency": "USD"}, refund_ids=["REFUND123"]
+        )
+        self.refund["amount_money"]["amount"] = 100
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            svc.recover(UID, REF, self.row, self.rpc)
+        self.rpc.assert_not_called()
+
+    def test_refund_identifier_list_is_bounded_unique_and_validated(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        for ids in (["REFUND123"] * 2, ["../other"], ["R"] * 101):
+            self.payment.update(
+                refunded_money={"amount": 499, "currency": "USD"}, refund_ids=ids
+            )
+            with self.subTest(ids=ids[:2]), self.assertRaises(ValueError):
+                svc.recover(UID, REF, self.row, self.rpc)
+        self.rpc.assert_not_called()
+
+    def test_multiple_refunds_are_verified_before_one_ledger_call(self):
+        self.row["provider_order_id"] = "PAYMENT123"
+        self.payment.update(
+            refunded_money={"amount": 499, "currency": "USD"},
+            refund_ids=["REFUND123", "REFUND456"],
+        )
+        self.refund["amount_money"]["amount"] = 100
+        original = self.request.side_effect
+        self.request.side_effect = lambda path, *args: (
+            {
+                "refund": {
+                    **self.refund,
+                    "id": "REFUND456",
+                    "amount_money": {"amount": 399, "currency": "USD"},
+                }
+            }
+            if path == "/v2/refunds/REFUND456"
+            else original(path, *args)
+        )
+        svc.recover(UID, REF, self.row, self.rpc)
+        self.assertEqual(len(self.rpc.call_args.args[1]["p_refunds"]), 2)
+        self.assertEqual(self.rpc.call_count, 1)
 
 
 class SquareTransport(unittest.TestCase):

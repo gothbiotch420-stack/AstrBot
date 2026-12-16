@@ -9,8 +9,8 @@ from dataclasses import replace
 
 from square_verification import (
     SquareOrder,
-    verify_full_refund,
     verify_payment,
+    verify_refund,
     verify_webhook_signature,
 )
 
@@ -146,7 +146,7 @@ class SquareEvidence(unittest.TestCase):
             "refund_ids": ["REFUND123"],
         }
         self.assertEqual(
-            verify_full_refund(self.order, "REFUND123", refund, payment, self.location)[
+            verify_refund(self.order, "REFUND123", refund, payment, self.location)[
                 "amount_cents"
             ],
             499,
@@ -156,10 +156,10 @@ class SquareEvidence(unittest.TestCase):
             {"status": "PENDING"},
             {"unlinked": True},
             {"location_id": "OTHER"},
-            {"amount_money": {"amount": 1, "currency": "USD"}},
+            {"amount_money": {"amount": 500, "currency": "USD"}},
         ):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                verify_full_refund(
+                verify_refund(
                     self.order,
                     "REFUND123",
                     {**refund, **changes},
@@ -167,11 +167,47 @@ class SquareEvidence(unittest.TestCase):
                     self.location,
                 )
         with self.assertRaises(ValueError):
-            verify_full_refund(
+            verify_refund(
                 self.order,
                 "REFUND123",
                 refund,
                 {**payment, "refund_ids": []},
+                self.location,
+            )
+
+    def test_partial_refund_requires_exact_linkage_and_valid_provider_total(self):
+        refund = {
+            "id": "R1",
+            "status": "COMPLETED",
+            "payment_id": self.order.payment_id,
+            "amount_money": {"amount": 100, "currency": "USD"},
+        }
+        payment = {
+            **self.payment,
+            "refunded_money": {"amount": 200, "currency": "USD"},
+            "refund_ids": ["R1", "R2"],
+        }
+        self.assertEqual(
+            verify_refund(self.order, "R1", refund, payment, self.location)[
+                "amount_cents"
+            ],
+            100,
+        )
+        for amount in (0, -1, True, 500, 1.5):
+            with self.subTest(amount=amount), self.assertRaises(ValueError):
+                verify_refund(
+                    self.order,
+                    "R1",
+                    {**refund, "amount_money": {"amount": amount, "currency": "USD"}},
+                    payment,
+                    self.location,
+                )
+        with self.assertRaises(ValueError):
+            verify_refund(
+                self.order,
+                "R1",
+                refund,
+                {**payment, "refunded_money": {"amount": 99, "currency": "USD"}},
                 self.location,
             )
 
@@ -190,7 +226,7 @@ class SquareEvidence(unittest.TestCase):
             "amount_money": {"amount": 499, "currency": "USD"},
         }
         self.assertEqual(
-            verify_full_refund(order, refund["id"], refund, payment, self.location)[
+            verify_refund(order, refund["id"], refund, payment, self.location)[
                 "capture_id"
             ],
             order.payment_id,

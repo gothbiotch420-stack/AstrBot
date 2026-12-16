@@ -25,3 +25,7 @@ Display this policy prominently before payment authorization and record the cust
 - Verify capacity with measured provider usage; retain hard free-tier safeguards until approved.
 - Verify recovery, data export, deletion completion and retention with a dedicated test account.
 - Approve policies and display them before checkout and registration.
+
+## Candidate refund-credit disclosure for review
+
+If a refund is completed by the payment provider, the associated purchased credits are reduced proportionally to the cumulative amount refunded. Partial-refund calculations round down to whole credits; a full refund removes the full associated credit allocation. Used credits are tracked for review and the balance does not become negative. This reconciliation does not offer voluntary refunds or send money. Review and incorporate this disclosure in the final commercial terms before launch.

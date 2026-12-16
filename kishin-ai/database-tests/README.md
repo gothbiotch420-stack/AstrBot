@@ -10,6 +10,6 @@ The base fixture was assembled from read-only schema metadata for the existing c
 
 The auth.users table and auth.uid function are minimal local stand-ins. Setting auth.users.deleted_at in the closure test emulates the result of the admin Auth API. It does not test the API, email delivery, passwords, JWT signature validation, refresh tokens, or browser sessions.
 
-The eight suites cover customer row isolation, settlement idempotency, live spending and refund reconciliation, export isolation, quota exhaustion, preview spending, closure behavior, and Square order/refund reconciliation. The embedded database uses a single connection, so simultaneous transaction behavior still requires a separate PostgreSQL integration test.
+The ten suites cover customer row isolation, settlement idempotency, live spending and refund reconciliation, export isolation, quota exhaustion, preview spending, closure behavior, Square order/refund reconciliation, cumulative partial refunds, batch rollback and migration of old full-refund records. The embedded database uses a single connection, so simultaneous transaction behavior still requires a separate PostgreSQL integration test.
 
 The base fixtures are deliberately versioned. When production schema or repository migrations change, review the snapshots against the actual schema before relying on these results.

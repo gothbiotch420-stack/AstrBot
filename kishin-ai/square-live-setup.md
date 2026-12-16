@@ -1,6 +1,6 @@
 # Square production integration candidate
 
-This code is not enabled for sales. It implements backend payment reservation, receipt verification, recovery, full-refund reconciliation, and a customer wallet interface tested with a mocked SDK. Merchant eligibility, credentials, real wallet behavior, provider webhook delivery, concurrent PostgreSQL testing, and remaining account flows still need verification. The production Apple Pay domain is verified as recorded below.
+This code is not enabled for sales. It implements backend payment reservation, receipt verification, recovery, full and partial refund reconciliation, and a customer wallet interface tested with a mocked SDK. Merchant eligibility, credentials, real wallet behavior, provider webhook delivery, concurrent PostgreSQL testing, and remaining account flows still need verification. The production Apple Pay domain is verified as recorded below.
 
 ## Database
 
@@ -27,7 +27,7 @@ The customer interface loads the production SDK only after sign-in, policy ackno
 
 Pending Square requests are scoped to the customer in session storage. Only the request ID, package, customer ID and submission state are retained. Unverified submissions offer read-only recovery instead of starting a second purchase. A prepared wallet can be cancelled before submission. A bound payment with server-verified FAILED or CANCELED status can release the browser's pending request so the customer can prepare a fresh purchase. Completion, pending status, missing payment IDs and mismatched evidence cannot trigger that release. No payment or buyer-verification tokens are saved in browser storage.
 
-Signed failure/cancellation webhooks verify the same customer reference, payment, merchant, location and exact USD amounts before binding the provider ID. They create no credit event. The pending ledger intent remains reserved, and its bound ID prevents a retry from charging that intent again. Recovery does not void authorizations, send refunds, create payments or alter credit balances. Unknown outcomes with no bound provider ID still require a matching webhook or manual provider investigation. The cancel-by-idempotency-key endpoint has not been implemented or called.
+Signed failure/cancellation webhooks verify the same customer reference, payment, merchant, location and exact USD amounts before binding the provider ID. They create no credit event. The pending ledger intent remains reserved, and its bound ID prevents a retry from charging that intent again. Recovery does not void authorizations, send refunds or create payments. Verified refund recovery reconciles the credit ledger. Unknown outcomes with no bound provider ID still require a matching webhook or manual provider investigation. The cancel-by-idempotency-key endpoint has not been implemented or called.
 
 ## Server routes
 
@@ -35,7 +35,7 @@ The authenticated API supports live_square_status, live_square_pay, and live_squ
 
 The /webhooks/square endpoint validates the signature over the exact configured URL plus raw bytes. It handles payment.created, payment.updated, refund.created, and refund.updated using independent provider GET requests. It cannot initiate payments or refunds. Completed, already bound payments can be recovered while new sales are paused.
 
-Full refunds are reconciled against their original payment, merchant/location, USD amount, and refund linkage. Partial refunds require additional reconciliation support and are deliberately rejected by this candidate. Refund reconciliation changes only the credit ledger and never sends money.
+Completed partial and full refunds are verified against their original payment, merchant/location, USD amounts and linkage. The server retrieves a bounded snapshot of refund receipts and requires their completed amounts to equal the provider total before calling one atomic batch RPC. Duplicate and reordered receipts do not revoke credits twice. Cumulative proportional credit revocation rounds down for partial refunds; a full refund revokes the full package. Insufficient balances produce a recorded shortfall rather than a negative balance. The incremental partial-refund migration preserves old Square full-refund records, maintains the aggregate owner ledger, and includes individual receipts in customer exports. It is local only. Refund reconciliation never sends money.
 
 ## Verification
 
