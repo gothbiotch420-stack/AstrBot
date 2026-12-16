@@ -38,6 +38,14 @@ Remote migration history includes earlier versions not stored in this checkout. 
 
 The disposable upgrade rehearsal starts with the verified production policy schema, fictional customer content and pending/paid/refunded PayPal records. It compares seeded profiles, memories, conversations, messages, preview balances/ledger and live orders/balances/events/refunds before and after all migrations, verifies receipt backfill, and exercises legacy full-refund calls followed by current reconciliation. New metadata fields are intentionally excluded from the unchanged-field comparison. Auth, storage and the complete production dataset are not cloned. This is synthetic preservation evidence, not a customer-data backup or production restore test.
 
+## Recovery copy and restore rehearsal
+
+GitHub Actions run [49930318256](https://github.com/gothbiotch420-stack/AstrBot/actions/runs/49930318256) passed the pre-migration archive rehearsal at `9f3a4b9`. PostgreSQL 17 wrote a custom-format `pg_dump` archive and restored it in a single transaction into an empty database in the disposable fixture cluster. The rehearsal verified all eleven seeded table projections, row security on messages, and server-only refund execution. The fixture databases share their synthetic roles. Production Supabase role setup, managed Auth configuration and actual customer records require separate recovery verification.
+
+For the live recovery copy, use an owner-controlled encrypted destination outside the repository. Include the application schema and rows, Auth identity data needed by the customer tables, and the existing migration history. Keep the database password in an interactive terminal prompt. Use the connection details from the project's **Connect** panel and its trusted TLS root certificate with `verify-full`. The Mac already has PostgreSQL 17.12 client tools. Supabase recommends manual backups for Free projects. [Supabase backup guidance](https://supabase.com/docs/guides/platform/backups) · [Connection and certificate guidance](https://supabase.com/docs/guides/database/connecting-to-postgres)
+
+Check archive readability with `pg_restore --list`, record a SHA-256 checksum, and verify recoverability in a separate protected environment with the required roles and extensions. An archive listing establishes readability. A restore establishes recoverability. The live project reported zero Storage buckets and objects during this check. Recheck storage before taking the backup and handle any newly uploaded objects separately. Keep Auth data, password hashes and session data inside the protected recovery location.
+
 ## Before any production write
 
 - Freeze a reviewed candidate commit and migration hashes. Confirm the live commit, workspace, free plan, disabled auto-deploy and migration history again.
