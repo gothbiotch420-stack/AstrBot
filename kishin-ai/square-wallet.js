@@ -38,7 +38,7 @@
       this.elements.cancel.disabled = this.busy;
       this.elements.apple.disabled = this.busy || !this.apple || !this.config.enabled || pending?.phase === 'submitted';
       this.elements.cash.inert = this.busy || !this.config.enabled || pending?.phase === 'submitted';
-      this.elements.package.disabled = this.busy || pending?.phase === 'submitted';
+      this.elements.package.disabled = this.busy || pending?.phase === 'submitted' || !!this.storage.getItem('kishinPayPalPending:' + account.user) || !!this.storage.getItem('kishinLiveRequest');
     }
     async update(config) {
       const account = this.getAccount();
@@ -58,7 +58,7 @@
         throw Error('Check the existing payment first.');
       if (context.request_id && this.pending(context.user)?.request_id !== context.request_id)
         throw Error('Payment preparation changed. Reload payment methods.');
-      if (this.storage.getItem('kishinLiveRequest')) throw Error('Resolve the existing PayPal payment first.');
+      if (this.storage.getItem('kishinPayPalPending:' + context.user) || this.storage.getItem('kishinLiveRequest')) throw Error('Resolve the existing PayPal payment first.');
     }
     async reset() {
       this.epoch++;

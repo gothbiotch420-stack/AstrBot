@@ -726,10 +726,10 @@ class Preview(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=="/health":return self.reply(200,b"OK","text/plain")
         if urlsplit(self.path).path=="/.well-known/apple-developer-merchantid-domain-association":
             return self.reply(200,(ROOT / "apple-developer-merchantid-domain-association").read_bytes(),"application/octet-stream",download=True)
-        if urlsplit(self.path).path == "/square-wallet.js":
+        if urlsplit(self.path).path in ("/square-wallet.js", "/paypal-checkout.js"):
             return self.reply(
                 200,
-                (ROOT / "square-wallet.js").read_bytes(),
+                (ROOT / urlsplit(self.path).path.lstrip("/")).read_bytes(),
                 "application/javascript; charset=utf-8",
             )
         page_path=urlsplit(self.path).path
@@ -1379,17 +1379,17 @@ class Preview(BaseHTTPRequestHandler):
             if a in ("live_checkout_status","live_checkout_create","live_checkout_capture"):
                 from live_checkout_service import release_ready,create,capture
                 enabled_live=release_ready() and not moderation(uid)["checkout"] and not moderation(uid)["account"]
-                if a=="live_checkout_status":return self.js(200,{"enabled":enabled_live})
+                if a=="live_checkout_status":return self.js(200,{"enabled":enabled_live,"funding_sources":(["paypal","venmo"] if os.getenv("KISHIN_VENMO_APPROVED")=="yes" else ["paypal"]) if enabled_live else []})
                 if a=="live_checkout_create" and not enabled_live:return self.js(503,{"error":"Live checkout is not available"})
                 request_id=d.get("request_id")
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid order request"})
                 if a=="live_checkout_create":
                     if d.get("final_sale_ack") is not True or d.get("policy_version")!="2026-12-11-final-sale":return self.js(400,{"error":"Acknowledge the current final-sale policy before checkout"})
-                    return self.js(200,create(uid,request_id,d.get("credits"),credit_rpc))
+                    return self.js(200,create(uid,request_id,d.get("credits"),credit_rpc,d.get("funding_source","paypal")))
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&select=*&limit=1")
                 if not rows:return self.js(404,{"error":"Order not found"})
                 balance=capture(uid,request_id,rows[0],credit_rpc,allow_new_capture=enabled_live)
-                return self.js(200,{"live_balance":balance})
+                return self.js(200,{"order":request_id,"live_balance":balance})
             if a=="state":
                 now=time.time();calls[:]=[t for t in calls if now-t<86400]
                 try:

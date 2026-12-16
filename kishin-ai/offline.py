@@ -41,7 +41,12 @@ if __name__ == "__main__":
                         flags=re.S,
                     )
                 return self.reply(200, page.encode())
-            if self.path in ("/health", "/policies", "/square-wallet.js"):
+            if self.path in (
+                "/health",
+                "/policies",
+                "/square-wallet.js",
+                "/paypal-checkout.js",
+            ):
                 return super().do_GET()
             self.send_error(404)
 

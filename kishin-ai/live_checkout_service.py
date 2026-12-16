@@ -1,76 +1,222 @@
 """Gated customer checkout orchestration, independent of HTTP UI.
 The caller must use authenticated user identity, never a user ID supplied by a browser.
 """
-import os,re
+
+import os
+import re
 from urllib.parse import urlsplit
 from uuid import UUID
-from live_checkout import Order,PACKAGES,live_ready
+
 import paypal_live_adapter as provider
+from live_checkout import PACKAGES, Order, live_ready
+
 
 def release_ready():
     # Never offer checkout until message fulfillment and webhook reconciliation
     # are tested and explicitly approved in addition to merchant/capacity/policy.
-    return live_ready() and os.getenv("KISHIN_LIVE_FULFILLMENT_APPROVED")=="yes" and os.getenv("KISHIN_LIVE_WEBHOOK_RECONCILIATION_APPROVED")=="yes"
+    return (
+        live_ready()
+        and os.getenv("KISHIN_LIVE_FULFILLMENT_APPROVED") == "yes"
+        and os.getenv("KISHIN_LIVE_WEBHOOK_RECONCILIATION_APPROVED") == "yes"
+    )
 
-def create(uid,request_id,credits,rpc):
-    if not release_ready():raise RuntimeError("Live checkout is not available")
-    UUID(uid);UUID(request_id)
-    if type(credits) is not int or credits not in PACKAGES:raise ValueError("Invalid package")
-    row=rpc("kishin_live_reserve_order_with_policy",{"p_user":uid,"p_request":request_id,"p_credits":credits,"p_policy":"2026-12-11-final-sale"})
-    if row.get("policy_version")!="2026-12-11-final-sale" or not row.get("policy_accepted_at"):raise RuntimeError("Policy acceptance not recorded")
-    if row.get("provider")!="paypal" or row["user_id"]!=uid or row["credits"]!=credits or row.get("amount_cents")!=PACKAGES[credits] or row["status"]!="pending":raise ValueError("Order mismatch")
+
+def create(uid, request_id, credits, rpc, funding_source="paypal"):
+    """Reserve an authenticated purchase before requesting provider approval.
+
+    Args:
+        uid: Authenticated customer UUID.
+        request_id: Stable purchase-intent UUID used for retries.
+        credits: Fixed catalog package size.
+        rpc: Server-only database RPC callable.
+        funding_source: PayPal or separately approved Venmo selection.
+
+    Returns:
+        Local order UUID and verified provider approval URL.
+
+    Raises:
+        ValueError: Package, stored intent or provider identity does not match.
+        RuntimeError: Release gates, policy or approval link are unavailable.
+    """
+    if not release_ready():
+        raise RuntimeError("Live checkout is not available")
+    UUID(uid)
+    UUID(request_id)
+    if type(credits) is not int or credits not in PACKAGES:
+        raise ValueError("Invalid package")
+    if funding_source not in ("paypal", "venmo"):
+        raise ValueError("Invalid payment method")
+    if funding_source == "venmo" and os.getenv("KISHIN_VENMO_APPROVED") != "yes":
+        raise RuntimeError("Venmo is not available")
+    merchant = os.environ["PAYPAL_LIVE_MERCHANT_ID"]
+    row = rpc(
+        "kishin_paypal_reserve_order",
+        {
+            "p_user": uid,
+            "p_request": request_id,
+            "p_credits": credits,
+            "p_policy": "2026-12-11-final-sale",
+            "p_merchant": merchant,
+            "p_funding": funding_source,
+        },
+    )
+    if row.get("policy_version") != "2026-12-11-final-sale" or not row.get(
+        "policy_accepted_at"
+    ):
+        raise RuntimeError("Policy acceptance not recorded")
+    if (
+        row.get("id") != request_id
+        or row.get("provider") != "paypal"
+        or row["user_id"] != uid
+        or row["credits"] != credits
+        or row.get("amount_cents") != PACKAGES[credits]
+        or row["status"] != "pending"
+        or row.get("provider_merchant_id") != merchant
+        or row.get("paypal_funding_source") != funding_source
+    ):
+        raise ValueError("Order mismatch")
     if row.get("provider_order_id"):
-        data=provider.request("/v2/checkout/orders/"+row["provider_order_id"])
+        stored_id = row["provider_order_id"]
+        if not isinstance(stored_id, str) or not re.fullmatch(
+            r"[A-Z0-9]{1,36}", stored_id
+        ):
+            raise ValueError("Invalid provider order")
+        data = provider.request("/v2/checkout/orders/" + stored_id)
+        if data.get("id") != stored_id:
+            raise ValueError("Provider order mismatch")
     else:
-        data=provider.create_order(request_id,credits)
-    ident=data.get("id","")
-    if not re.fullmatch(r"[A-Z0-9]{1,36}",ident):raise ValueError("Invalid provider order")
+        data = provider.create_order(request_id, credits, funding_source)
+    ident = data.get("id", "")
+    if not re.fullmatch(r"[A-Z0-9]{1,36}", ident):
+        raise ValueError("Invalid provider order")
     # Bind remotely created order to the authenticated local intent before redirect.
-    rpc("kishin_live_bind_order",{"p_user":uid,"p_request":request_id,"p_provider_order":ident})
-    for link in data.get("links",[]):
-        if link.get("rel") in ("approve","payer-action"):
-            url=link.get("href",""); p=urlsplit(url)
-            if p.scheme=="https" and p.hostname=="www.paypal.com" and not p.username and not p.password and p.port in (None,443):
-                return {"order":request_id,"url":url}
+    rpc(
+        "kishin_live_bind_order",
+        {"p_user": uid, "p_request": request_id, "p_provider_order": ident},
+    )
+    for link in data.get("links", []):
+        if link.get("rel") in ("approve", "payer-action"):
+            url = link.get("href", "")
+            p = urlsplit(url)
+            if (
+                p.scheme == "https"
+                and p.hostname == "www.paypal.com"
+                and not p.username
+                and not p.password
+                and p.port in (None, 443)
+            ):
+                return {"order": request_id, "url": url}
     raise RuntimeError("Provider approval link unavailable")
 
-def capture(uid,request_id,row,rpc,allow_new_capture=True):
+
+def capture(uid, request_id, row, rpc, allow_new_capture=True):
     from live_checkout import verify_capture
-    UUID(uid);UUID(request_id)
-    if row.get("id")!=request_id or row.get("user_id")!=uid or row.get("provider")!="paypal" or not re.fullmatch(r"[A-Z0-9]{1,36}",row.get("provider_order_id") or "") or row.get("status") not in ("pending","verified"):raise ValueError("Order mismatch")
-    if row.get("policy_version")!="2026-12-11-final-sale" or not row.get("policy_accepted_at"):raise ValueError("Policy acceptance missing")
-    order=Order(row["provider_order_id"],request_id,uid,row["credits"],row["amount_cents"],os.environ["PAYPAL_LIVE_MERCHANT_ID"])
-    if allow_new_capture and release_ready() and row["status"]=="pending":
-        result=provider.capture_order(order)
+
+    UUID(uid)
+    UUID(request_id)
+    if (
+        row.get("id") != request_id
+        or row.get("user_id") != uid
+        or row.get("provider") != "paypal"
+        or not re.fullmatch(r"[A-Z0-9]{1,36}", row.get("provider_order_id") or "")
+        or row.get("status") not in ("pending", "verified")
+    ):
+        raise ValueError("Order mismatch")
+    if row.get("policy_version") != "2026-12-11-final-sale" or not row.get(
+        "policy_accepted_at"
+    ):
+        raise ValueError("Policy acceptance missing")
+    order = Order(
+        row["provider_order_id"],
+        request_id,
+        uid,
+        row["credits"],
+        row["amount_cents"],
+        os.environ["PAYPAL_LIVE_MERCHANT_ID"],
+    )
+    if allow_new_capture and release_ready() and row["status"] == "pending":
+        result = provider.capture_order(order)
     else:
         # Pausing sales must not strand a completed payment. A GET can verify
         # an existing capture but cannot initiate a new charge.
-        data=provider.request("/v2/checkout/orders/"+order.order_id)
-        if data.get("status")!="COMPLETED":raise RuntimeError("Payment not completed; new payment capture is unavailable")
-        result=verify_capture(order,data)
-    return rpc("kishin_live_settle",{"p_order":request_id,"p_provider_order":result["order_id"],"p_capture":result["capture_id"],"p_cents":result["amount_cents"],"p_credits":result["credits"]})
+        data = provider.request("/v2/checkout/orders/" + order.order_id)
+        if data.get("status") != "COMPLETED":
+            raise RuntimeError(
+                "Payment not completed; new payment capture is unavailable"
+            )
+        result = verify_capture(order, data)
+    return rpc(
+        "kishin_live_settle",
+        {
+            "p_order": request_id,
+            "p_provider_order": result["order_id"],
+            "p_capture": result["capture_id"],
+            "p_cents": result["amount_cents"],
+            "p_credits": result["credits"],
+        },
+    )
 
-def reconcile_capture_event(event,headers,lookup,rpc):
+
+def reconcile_capture_event(event, headers, lookup, rpc):
     """Authenticate a PayPal event and independently verify a completed payment.
     Never initiate a capture, refund or new order from a webhook.
     """
     from live_checkout import verify_capture
-    if not isinstance(event,dict) or not provider.verify_webhook(event,headers):raise PermissionError("Webhook signature invalid")
-    if event.get("event_type")!="PAYMENT.CAPTURE.COMPLETED":return {"status":"ignored"}
-    resource=event.get("resource",{})
-    if not isinstance(resource,dict):raise ValueError("Invalid capture event")
-    related=resource.get("supplementary_data",{}).get("related_ids",{})
-    order_id=related.get("order_id","");capture_id=resource.get("id","")
-    if not isinstance(order_id,str) or not isinstance(capture_id,str) or not re.fullmatch(r"[A-Z0-9]{1,36}",order_id) or not re.fullmatch(r"[A-Z0-9]{1,36}",capture_id):raise ValueError("Invalid provider identifiers")
-    rows=lookup(order_id)
-    if not rows:return {"status":"unmatched"}
-    if len(rows)!=1:raise ValueError("Ambiguous local order")
-    row=rows[0]
-    if row.get("provider")!="paypal" or row.get("provider_order_id")!=order_id:raise ValueError("Order mismatch")
-    if row.get("status")=="refunded":return {"status":"already_refunded"}
-    if row.get("status") not in ("pending","verified") or row.get("policy_version")!="2026-12-11-final-sale" or not row.get("policy_accepted_at"):raise ValueError("Order not eligible")
-    order=Order(order_id,row["id"],row["user_id"],row["credits"],row["amount_cents"],os.environ["PAYPAL_LIVE_MERCHANT_ID"])
-    verified=verify_capture(order,provider.request("/v2/checkout/orders/"+order_id))
-    if verified["capture_id"]!=capture_id:raise ValueError("Capture event mismatch")
-    rpc("kishin_live_settle",{"p_order":order.reference,"p_provider_order":order_id,"p_capture":verified["capture_id"],"p_cents":verified["amount_cents"],"p_credits":verified["credits"]})
-    return {"status":"reconciled"}
+
+    if not isinstance(event, dict) or not provider.verify_webhook(event, headers):
+        raise PermissionError("Webhook signature invalid")
+    if event.get("event_type") != "PAYMENT.CAPTURE.COMPLETED":
+        return {"status": "ignored"}
+    resource = event.get("resource", {})
+    if not isinstance(resource, dict):
+        raise ValueError("Invalid capture event")
+    related = resource.get("supplementary_data", {}).get("related_ids", {})
+    order_id = related.get("order_id", "")
+    capture_id = resource.get("id", "")
+    if (
+        not isinstance(order_id, str)
+        or not isinstance(capture_id, str)
+        or not re.fullmatch(r"[A-Z0-9]{1,36}", order_id)
+        or not re.fullmatch(r"[A-Z0-9]{1,36}", capture_id)
+    ):
+        raise ValueError("Invalid provider identifiers")
+    rows = lookup(order_id)
+    if not rows:
+        return {"status": "unmatched"}
+    if len(rows) != 1:
+        raise ValueError("Ambiguous local order")
+    row = rows[0]
+    if row.get("provider") != "paypal" or row.get("provider_order_id") != order_id:
+        raise ValueError("Order mismatch")
+    if row.get("status") == "refunded":
+        return {"status": "already_refunded"}
+    if (
+        row.get("status") not in ("pending", "verified")
+        or row.get("policy_version") != "2026-12-11-final-sale"
+        or not row.get("policy_accepted_at")
+    ):
+        raise ValueError("Order not eligible")
+    order = Order(
+        order_id,
+        row["id"],
+        row["user_id"],
+        row["credits"],
+        row["amount_cents"],
+        os.environ["PAYPAL_LIVE_MERCHANT_ID"],
+    )
+    verified = verify_capture(
+        order, provider.request("/v2/checkout/orders/" + order_id)
+    )
+    if verified["capture_id"] != capture_id:
+        raise ValueError("Capture event mismatch")
+    rpc(
+        "kishin_live_settle",
+        {
+            "p_order": order.reference,
+            "p_provider_order": order_id,
+            "p_capture": verified["capture_id"],
+            "p_cents": verified["amount_cents"],
+            "p_credits": verified["credits"],
+        },
+    )
+    return {"status": "reconciled"}
