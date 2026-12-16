@@ -74,6 +74,11 @@ class SquareFlow(unittest.TestCase):
         self.operations.append(name)
         if name == "kishin_square_reserve_order":
             return self.row.copy()
+        if name == "kishin_square_claim_creation":
+            if self.row.get("provider_create_started_at"):
+                return False
+            self.row["provider_create_started_at"] = "synthetic-attempt-marker"
+            return True
         if name == "kishin_live_bind_order":
             self.row["provider_order_id"] = args["p_provider_order"]
             return self.row.copy()
@@ -140,6 +145,7 @@ class SquareFlow(unittest.TestCase):
             [
                 "kishin_square_reserve_order",
                 "GET /v2/locations/LOCATION123",
+                "kishin_square_claim_creation",
                 "POST /v2/payments",
                 "kishin_live_bind_order",
                 "GET /v2/payments/PAYMENT123",
@@ -164,6 +170,32 @@ class SquareFlow(unittest.TestCase):
         )
         self.assertEqual(body["verification_token"], "fixture-verification-token")
         self.assertNotIn("fixture-verification-token", str(self.rpc.call_args_list))
+
+    def test_uncertain_first_attempt_cannot_submit_a_second_payment(self):
+        def timeout(path, method="GET", body=None):
+            if method == "POST":
+                self.operations.append("POST " + path)
+                raise TimeoutError("Synthetic interrupted provider response")
+            return self.transport(path, method, body)
+
+        self.request.side_effect = timeout
+        with self.assertRaises(TimeoutError):
+            self.pay()
+        self.assertIsNone(self.row["provider_order_id"])
+        with self.assertRaisesRegex(RuntimeError, "already attempted"):
+            self.pay(source="cnon:different-synthetic-token")
+        self.assertEqual(self.operations.count("POST /v2/payments"), 1)
+        self.assertNotIn("kishin_live_settle", self.operations)
+
+    def test_verified_callback_can_recover_an_already_claimed_unbound_attempt(self):
+        self.row["provider_create_started_at"] = "synthetic-earlier-attempt"
+        with self.assertRaisesRegex(RuntimeError, "already attempted"):
+            self.pay()
+        body, signature = self.notification()
+        result = svc.reconcile(body, signature, lambda ref: [self.row.copy()], self.rpc)
+        self.assertEqual(result, {"status": "reconciled"})
+        self.assertEqual(self.row["provider_order_id"], "PAYMENT123")
+        self.assertNotIn("POST /v2/payments", self.operations)
 
     def test_invalid_verification_token_never_reserves(self):
         with self.assertRaises(ValueError):

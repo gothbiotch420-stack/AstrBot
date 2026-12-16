@@ -459,20 +459,16 @@ class ConcurrentLedger(unittest.TestCase):
             "0",
         )
 
-
-class ConcurrentPayPalLedger(ConcurrentLedger):
-    provider = "paypal"
-
     def test_competing_creation_attempts_have_one_winner(self):
         self.sql(
             f"delete from public.kishin_live_checkout_orders where id='{self.order}';"
         )
-        self.sql(
-            f"set role service_role; select public.kishin_paypal_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','MERCHANT123','paypal');"
-        )
-        claim = (
-            f"select public.kishin_paypal_claim_creation('{self.user}','{self.order}');"
-        )
+        if self.provider == "paypal":
+            reserve = f"select public.kishin_paypal_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','MERCHANT123','paypal');"
+        else:
+            reserve = f"select public.kishin_square_reserve_order('{self.user}','{self.order}',25,'2026-12-11-final-sale','LOCATION123','MERCHANT123');"
+        self.sql("set role service_role; " + reserve)
+        claim = f"select public.kishin_{self.provider}_claim_creation('{self.user}','{self.order}');"
         results = self.parallel([claim] * 8)
         self.assertTrue(all(ok for ok, _ in results), results)
         self.assertEqual(sum(value == "t" for _, value in results), 1, results)
@@ -483,6 +479,10 @@ class ConcurrentPayPalLedger(ConcurrentLedger):
             ),
             "0",
         )
+
+
+class ConcurrentPayPalLedger(ConcurrentLedger):
+    provider = "paypal"
 
 
 if __name__ == "__main__":

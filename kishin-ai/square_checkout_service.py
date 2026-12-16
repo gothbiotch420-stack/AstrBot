@@ -176,6 +176,15 @@ def pay(
     if not ident:
         if row["status"] != "pending" or location.get("status") != "ACTIVE":
             raise ValueError("Square order is not payable")
+        if (
+            rpc(
+                "kishin_square_claim_creation", {"p_user": uid, "p_request": request_id}
+            )
+            is not True
+        ):
+            raise RuntimeError(
+                "Payment was already attempted. Check the existing payment before trying another purchase."
+            )
         extra = (
             {"verification_token": verification_token}
             if verification_token is not None
