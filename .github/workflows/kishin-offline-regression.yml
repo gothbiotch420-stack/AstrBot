@@ -1,24 +1,52 @@
 name: KISHIN AI offline regression
 on:
   push:
+    branches: [kishin-ai, kishin-local-launch]
+    paths:
+      - 'kishin-ai/**'
+      - 'supabase/migrations/**'
+      - 'Dockerfile'
+      - '.github/workflows/kishin-offline-regression.yml'
+  pull_request:
     branches: [kishin-ai]
     paths:
       - 'kishin-ai/**'
+      - 'supabase/migrations/**'
+      - 'Dockerfile'
       - '.github/workflows/kishin-offline-regression.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   offline-tests:
-    runs-on: ubuntu-latest
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      container: ${{ steps.scope.outputs.container }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        name: Decide whether the container needs rebuilding
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          result=subprocess.run(['git','diff','--name-only','HEAD^','HEAD'],capture_output=True,text=True)
+          rebuild=(os.environ['EVENT_NAME']=='workflow_dispatch' or result.returncode!=0)
+          for path in result.stdout.splitlines():
+              if path in ('Dockerfile','.github/workflows/kishin-offline-regression.yml','pyproject.toml','uv.lock') or re.fullmatch(r'kishin-ai/[^/]+[.](py|js|html)',path):
+                  rebuild=True
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write('container='+str(rebuild).lower()+'\n')
+          PY
       - name: Run offline regression tests
         working-directory: kishin-ai
-        run: python3 -m unittest -v test_customer_review_regression test_launch_regression
+        run: python3 -m unittest discover -v
       - name: Check browser JavaScript syntax
         working-directory: kishin-ai
         run: |
@@ -28,7 +56,10 @@ jobs:
           page=Path("customer-preview.html").read_text()
           scripts=re.findall(r"<script>(.*?)</script>",page,re.S)
           assert len(scripts)==1, "Expected exactly one inline script"
-          assert page.count("</script>")==1, "Duplicate closing script tag"
+          assets=re.findall(r'<script src="([^"]+)"></script>',page)
+          assert len(assets)==3 and set(assets)=={'/square-wallet.js','/paypal-checkout.js','/customer-privacy.js'}, "Unexpected script assets"
+          assert all(Path(asset.lstrip('/')).is_file() for asset in assets), "Missing script asset"
+          assert page.count("</script>")==len(scripts)+len(assets), "Unmatched closing script tag"
           assert page.count("</html>")==1 and page.strip().endswith("</script></html>"), "Unexpected content outside the HTML document"
           assert "not direct communication with the human creator" not in Path("customer-policies.html").read_text()
           Path("/tmp/kishin-browser.js").write_text("\n".join(scripts))
@@ -38,3 +69,44 @@ jobs:
           assert "2026-12-11-final-sale" in Path("customer-policies.html").read_text()
           PY
           node --check /tmp/kishin-browser.js
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install pinned database test dependency
+        working-directory: kishin-ai/database-tests
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run browser and disposable SQL suites
+        working-directory: kishin-ai/database-tests
+        run: npm test
+
+  native-ledger:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 10
+    steps:
+      - name: Install PostgreSQL 17 without starting a system service
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+          chmod +x /usr/sbin/policy-rc.d
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 postgresql-17
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run all native concurrency scenarios in a disposable Unix-socket cluster
+        run: runuser -u postgres -- python3 kishin-ai/database-tests/native-postgres.py --pg-bin /usr/lib/postgresql/17/bin
+
+  container-build:
+    needs: [offline-tests, native-ledger]
+    if: github.event.repository.private == false && needs.offline-tests.outputs.container == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build the existing application image without pushing it
+        run: docker build --tag kishin-release-check:${{ github.sha }} .
