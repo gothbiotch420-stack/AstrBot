@@ -1289,16 +1289,40 @@ class Preview(BaseHTTPRequestHandler):
             if a in ("pause","resume"):
                 return self.js(200,{"paused":moderate("global","all",a=="pause")})
             if a in ("register","recover"):
-                # Private preview: registration remains owner-only; recovery is available to existing customers.
+                # Approved testers are invited server-side, with public Auth signup disabled.
                 if a == "register" and not self.authorized():
-                    return self.js(403, {"error": "Owner sign-in is required for private registration. Reload /owner, sign in again, then retry creating the test account."})
+                    return self.js(403, {"error": "Owner sign-in is required for private registration. Reload /owner, sign in again, then retry the invitation."})
                 email=d.get("email","")
-                if not isinstance(email,str) or not 3<=len(email)<=254 or "@" not in email:return self.js(400,{"error":"Enter a valid email address"})
+                if not isinstance(email,str) or not 3<=len(email.strip())<=254 or "@" not in email:return self.js(400,{"error":"Enter a valid email address"})
                 redirect="?redirect_to=https%3A%2F%2Fkishin-ai.onrender.com%2Fauth%2Fcallback"
-                if a=="register":
-                    pw=d.get("password","");name=d.get("name","")
-                    if not isinstance(pw,str) or not 12<=len(pw)<=72 or not isinstance(name,str) or not 1<=len(name.strip())<=60 or d.get("adult") is not True:return self.js(400,{"error":"Name, password of 12–72 characters and adult confirmation required"})
-                    sb("/auth/v1/signup"+redirect,body={"email":email,"password":pw,"data":{"display_name":name.strip(),"adult_attested":True}},method="POST")
+                if a == "register":
+                    name = d.get("name", "")
+                    if (
+                        not isinstance(name, str)
+                        or not 1 <= len(name.strip()) <= 60
+                        or d.get("adult") is not True
+                    ):
+                        return self.js(400, {
+                            "error": "Enter a name and confirm the tester is at least 18."
+                        })
+                    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+                    if not key or SUPABASE_URL != "https://sfrdumrhbpnhmhkjzeia.supabase.co":
+                        raise RuntimeError("Auth configuration missing")
+                    headers = {"apikey": key, "Content-Type": "application/json"}
+                    if not key.startswith("sb_secret_"):
+                        headers["Authorization"] = "Bearer " + key
+                    body = {
+                        "email": email.strip(),
+                        "data": {"display_name": name.strip(), "adult_attested": True},
+                    }
+                    request = urllib.request.Request(
+                        SUPABASE_URL + "/auth/v1/invite" + redirect,
+                        data=json.dumps(body).encode(),
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(request, timeout=15) as response:
+                        response.read(100000)
                 else:
                     now=time.time()
                     RECOVERY_ATTEMPTS[:]=[t for t in RECOVERY_ATTEMPTS if now-t<60]

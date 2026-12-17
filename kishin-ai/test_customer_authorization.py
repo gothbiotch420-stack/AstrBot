@@ -37,6 +37,7 @@ class Authorization(unittest.TestCase):
         )
         self.ns = {
             "MODEL_ATTEMPT_LIMIT": 20,
+            "SUPABASE_URL": "https://sfrdumrhbpnhmhkjzeia.supabase.co",
             "os": os,
             "json": json,
             "time": time,
@@ -61,7 +62,7 @@ class Authorization(unittest.TestCase):
         handler = SimpleNamespace(
             headers={"Content-Length": str(len(body))},
             rfile=io.BytesIO(body),
-            authorized=lambda: False,
+            authorized=lambda: getattr(self, "owner", False),
             refresh_cookie=lambda: getattr(self, "refresh", ""),
             set_customer_cookie=self.cookie,
             js=lambda code, data: (code, data),
@@ -194,6 +195,35 @@ class Authorization(unittest.TestCase):
                 adult=True,
             )[0],
             403,
+        )
+        self.sb.assert_not_called()
+
+    def test_owner_invites_without_using_public_signup(self):
+        self.owner = True
+        with (
+            patch.dict(os.environ, {"SUPABASE_SERVICE_ROLE_KEY": "sb_secret_fixture"}),
+            patch("urllib.request.urlopen", return_value=io.BytesIO(b"{}")) as send,
+        ):
+            self.assertEqual(
+                self.call(
+                    "register", email="fixture@example.invalid", name=" Tester ", adult=True
+                ),
+                (200, {"ok": True}),
+            )
+        request = send.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(
+            request.full_url,
+            self.ns["SUPABASE_URL"] + "/auth/v1/invite?redirect_to="
+            "https%3A%2F%2Fkishin-ai.onrender.com%2Fauth%2Fcallback",
+        )
+        self.assertEqual(request.get_header("Apikey"), "sb_secret_fixture")
+        self.assertEqual(
+            json.loads(request.data),
+            {
+                "email": "fixture@example.invalid",
+                "data": {"display_name": "Tester", "adult_attested": True},
+            },
         )
         self.sb.assert_not_called()
 
