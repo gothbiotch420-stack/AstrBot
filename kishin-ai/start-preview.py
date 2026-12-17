@@ -1466,7 +1466,23 @@ class Preview(BaseHTTPRequestHandler):
                 live_balance=live_rows[0]["balance"] if live_rows else 0
                 if preview_balance<1 and live_balance<1:return self.js(402,{"error":"No credits remaining"})
                 now=time.time();calls[:]=[t for t in calls if now-t<86400]
-                if effective_model_budget(now)["remaining"]<1:return self.js(503,{"error":"AI capacity temporarily exhausted. No credits were charged. Please try again later."})
+                budget = effective_model_budget(now)
+                if budget["remaining"] < 1:
+                    wait = budget["seconds_until_slot"]
+                    message = "AI capacity is temporarily full. No credits were charged."
+                    if 0 < wait < 60:
+                        message += " Try again in about a minute."
+                    elif 60 <= wait < 3600:
+                        minutes = (wait + 59) // 60
+                        unit = "minute" if minutes == 1 else "minutes"
+                        message += f" Try again in about {minutes} {unit}."
+                    elif wait >= 3600:
+                        hours = (wait + 3599) // 3600
+                        unit = "hour" if hours == 1 else "hours"
+                        message += f" Try again in about {hours} {unit}."
+                    else:
+                        message += " Please try again later."
+                    return self.js(503, {"error": message, "retry_after_seconds": wait})
                 response=generate(previous+[{"role":"user","content":msg}],[m["content"] for m in memories])
                 # Validated deterministic review signals are advisory; only a narrow,
                 # high-confidence relevance failure prevents delivery and credit deduction.

@@ -76,8 +76,22 @@ class ChatFulfillment(unittest.TestCase):
         )
 
     def test_exhausted_capacity_does_not_generate_or_spend(self):
-        self.api.ns["effective_model_budget"].return_value = {"remaining": 0}
-        self.assertEqual(self.call()[0], 503)
+        for wait, hint in (
+            (0, "try again later"),
+            (30, "about a minute"),
+            (61, "about 2 minutes"),
+            (3600, "about 1 hour"),
+        ):
+            with self.subTest(wait=wait):
+                self.api.ns["effective_model_budget"].return_value = {
+                    "remaining": 0,
+                    "seconds_until_slot": wait,
+                }
+                status, data = self.call()
+                self.assertEqual(status, 503)
+                self.assertIn(hint, data["error"])
+                self.assertIn("No credits were charged", data["error"])
+                self.assertEqual(data["retry_after_seconds"], wait)
         self.generated.assert_not_called()
         self.assert_no_spend()
 
