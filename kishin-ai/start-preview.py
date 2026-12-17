@@ -1457,10 +1457,22 @@ class Preview(BaseHTTPRequestHandler):
                 flags=moderation(uid,ident)
                 if flags["account"]:return self.js(403,{"error":"Account suspended by owner"})
                 if flags["global"] or flags["conversation"]:return self.js(503,{"error":"AI paused by owner"})
+                request_id = d.get("request_id")
+                if not uuid_ok(request_id):
+                    return self.js(400, {"error": "Invalid request ID"})
+                reply_request = {
+                    "p_user": uid, "p_conversation": ident,
+                    "p_request": request_id, "p_message": msg,
+                }
+                saved = credit_rpc("kishin_get_chat_reply", reply_request)
+                if saved is not None:
+                    if isinstance(saved, dict) and saved.get("unavailable") is True:
+                        return self.js(409, {"error": "This request was already processed. Check your chat history before resending."})
+                    if not isinstance(saved, dict) or not uuid_ok(saved.get("id")) or not isinstance(saved.get("reply"), str):
+                        raise RuntimeError("Saved reply unavailable. Please try again later.")
+                    return self.js(200, saved)
                 previous=[] if ident is None else list(reversed(rest("chat_messages",own+"&conversation_id=eq."+ident+"&select=role,content&order=created_at.desc,id.desc&limit=8")))
                 memories=rest("customer_memories",own+"&select=content&order=created_at.desc&limit=10") if enabled else []
-                request_id=d.get("request_id")
-                if not uuid_ok(request_id):return self.js(400,{"error":"Invalid request ID"})
                 preview_balance=credit_rpc("kishin_trial",{"p_user":uid})
                 live_rows=persona_read("kishin_live_credit_balances?user_id=eq."+uid+"&select=balance&limit=1")
                 live_balance=live_rows[0]["balance"] if live_rows else 0
@@ -1490,7 +1502,10 @@ class Preview(BaseHTTPRequestHandler):
                 review_flags=live_findings(msg,response)
                 if review_flags:print("Customer review signals: "+",".join(review_flags),flush=True)
                 if "irrelevant_self_evaluation" in review_flags:return self.js(503,{"error":"Response did not answer the question. Please retry; no credit was charged."})
-                result=credit_rpc("kishin_store_reply" if preview_balance>0 else "kishin_live_store_reply",{"p_user":uid,"p_conversation":ident,"p_request":request_id,"p_message":msg,"p_reply":response})
+                result = credit_rpc(
+                    "kishin_store_reply" if preview_balance > 0 else "kishin_live_store_reply",
+                    {**reply_request, "p_reply": response},
+                )
                 return self.js(200,result)
             return self.js(400,{"error":"Unknown action"})
         except urllib.error.HTTPError as e:return self.js(503,{"error":"Account or AI request failed (HTTP "+str(e.code)+"). No paid fallback."})

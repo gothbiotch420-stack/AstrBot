@@ -53,7 +53,7 @@ class ReviewRegression(unittest.TestCase):
         # Static ordering check only; not an integration test of billing.
         start = source.index("review_flags=live_findings(msg,response)")
         reject = source.index('if "irrelevant_self_evaluation" in review_flags:', start)
-        debit = source.index('result=credit_rpc("kishin_store_reply"', reject)
+        debit = source.index('"kishin_store_reply" if preview_balance', reject)
         self.assertLess(start, reject)
         self.assertLess(reject, debit)
 

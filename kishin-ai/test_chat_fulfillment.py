@@ -27,6 +27,7 @@ class ChatFulfillment(unittest.TestCase):
                 "effective_model_budget": Mock(return_value={"remaining": 18}),
             }
         )
+        self.saved_reply = None
         self.preview_balance = 3
         self.live_balance = 0
         self.memory_enabled = False
@@ -56,6 +57,8 @@ class ChatFulfillment(unittest.TestCase):
         raise AssertionError("Unexpected storage request")
 
     def rpc(self, action, body):
+        if action == "kishin_get_chat_reply":
+            return self.saved_reply
         if action == "kishin_trial":
             return self.preview_balance
         if action in ("kishin_store_reply", "kishin_live_store_reply"):
@@ -74,6 +77,24 @@ class ChatFulfillment(unittest.TestCase):
                 for call in self.api.rpc.call_args_list
             )
         )
+
+    def test_retry_returns_existing_reply_even_when_capacity_is_full(self):
+        self.saved_reply = {"id": UID, "reply": "Previously saved reply"}
+        self.api.ns["effective_model_budget"].side_effect = AssertionError("Capacity check on replay")
+        status, data = self.call()
+        self.assertEqual((status, data), (200, self.saved_reply))
+        self.api.rpc.assert_called_once_with(
+            "kishin_get_chat_reply",
+            {"p_user": UID, "p_conversation": None, "p_request": UID, "p_message": "distract me with a weird hypothetical"},
+        )
+        self.generated.assert_not_called()
+        self.assert_no_spend()
+
+    def test_retry_with_unavailable_reply_blocks_new_debit(self):
+        self.saved_reply = {"unavailable": True}
+        self.assertEqual(self.call()[0], 409)
+        self.generated.assert_not_called()
+        self.assert_no_spend()
 
     def test_exhausted_capacity_does_not_generate_or_spend(self):
         for wait, hint in (

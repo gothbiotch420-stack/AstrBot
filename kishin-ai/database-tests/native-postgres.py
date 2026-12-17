@@ -325,6 +325,31 @@ class ConcurrentLedger(LedgerFixture):
             "1",
         )
 
+    def test_chat_retry_cannot_charge_both_ledgers(self):
+        self.settle()
+        request = uuid4()
+        self.sql(f"set role service_role; select public.kishin_trial('{self.user}');")
+        calls = [
+            f"select public.{name}('{self.user}',null,'{request}','synthetic draft','synthetic reply');"
+            for name in ("kishin_store_reply", "kishin_live_store_reply")
+        ]
+        results = self.parallel(calls * 4)
+        self.assertEqual(sum(ok for ok, _ in results), 1, results)
+        self.assertTrue(
+            all(ok or "Duplicate chat request" in value for ok, value in results),
+            results,
+        )
+        balances = self.sql(
+            f"select (select balance from public.credit_balances where user_id='{self.user}') + "
+            f"(select balance from public.kishin_live_credit_balances where user_id='{self.user}');"
+        )
+        self.assertEqual(balances, "29")
+        saved = json.loads(self.sql(
+            f"set role service_role; select public.kishin_get_chat_reply("
+            f"'{self.user}',null,'{request}','synthetic draft');"
+        ))
+        self.assertEqual(saved["reply"], "synthetic reply")
+
     def test_duplicate_early_refund_is_atomic(self):
         statement = self.refund(
             [{"refund_id": self.payment + "_R", "amount_cents": 499}]

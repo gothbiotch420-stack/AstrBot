@@ -260,3 +260,9 @@ The live budget reports a shared limit of 20 provider attempts per rolling 24 ho
 Three existing Render usage records reported 1,153 to 7,806 input tokens and 18 to 32 output tokens. That sample establishes that prompt length varies. It does not establish sustainable neuron usage or support selling the proposed packs. No new model calls were made and the attempt cap is unchanged.
 
 When the app's own allowance is full, the response now gives an approximate time until the next eligible attempt where the database has one. The message explains that no credits were charged. Regression checks confirm that a rejected request neither starts generation nor deducts credits. A free plan review should measure actual account usage and verify enough capacity for the proposed volume before activating checkout.
+
+## Interrupted chat recovery candidate
+
+A retry of the same draft and conversation keeps its request ID in the open page. The server looks up that request for the signed-in customer before checking capacity or generating another reply. A saved reply returns without a second debit. If the recorded debit belongs to a removed or legacy reply, the server tells the customer to check history and preserves their credits.
+
+The chat retry migration adds a nullable request identifier to message rows and a shared transaction lock across preview and purchased credit fulfillment. Test fixtures cover recovery, changed drafts, account isolation, deletion, and duplicate attempts across both ledgers. The request is retained in page memory. Long-term retry across page reloads remains a separate behavior. Apply the reviewed migration before deploying this candidate because the new server calls its lookup routine.

@@ -20,7 +20,7 @@ create temp view kishin_release_current as select jsonb_build_object(
  'profiles',(select jsonb_agg(to_jsonb(t) order by user_id) from public.customer_profiles t),
  'memories',(select jsonb_agg(to_jsonb(t) order by id) from public.customer_memories t),
  'conversations',(select jsonb_agg(to_jsonb(t) order by id) from public.conversations t),
- 'messages',(select jsonb_agg(to_jsonb(t) order by id) from public.chat_messages t),
+ 'messages',(select jsonb_agg(to_jsonb(t)-'chat_request_id' order by id) from public.chat_messages t),
  'preview_balances',(select jsonb_agg(to_jsonb(t) order by user_id) from public.credit_balances t),
  'preview_ledger',(select jsonb_agg(to_jsonb(t) order by id) from public.credit_ledger t),
  'orders',(select jsonb_agg(to_jsonb(t)-array['provider_location_id','provider_merchant_id','paypal_funding_source','provider_create_started_at','unpaid_terminal_status','unpaid_terminal_verified_at'] order by id) from public.kishin_live_checkout_orders t),
