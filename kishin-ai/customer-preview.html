@@ -4,11 +4,102 @@
 const $=id=>document.getElementById(id);let chatHistory=[],token='',user=null,conversation=null,pendingChat=null,busy=false,liveSquareWallet=null,livePayPalCheckout=null;const showStatus=s=>$('status').textContent=s;function tab(id){document.querySelectorAll('main>section').forEach(x=>x.hidden=x.id!==id);document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.dataset.tab===id))}document.querySelectorAll('.tab').forEach(x=>x.onclick=()=>tab(x.dataset.tab));function add(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('chat').append(d);$('chat').scrollTop=$('chat').scrollHeight}
 async function api(action,data={}){let r=await fetch('/preview-api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,token,...data})});let j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j}
 function run(fn){return async()=>{if(busy)return;busy=true;try{await fn();showStatus('')}catch(e){showStatus(e.message)}finally{busy=false}}}
-async function refresh(){if(!token)return;let d=await api('state');$('creditLabel').textContent=d.balance+' preview credits'+(d.live_balance?' · '+d.live_balance+' purchased credits':'');if(d.availability){const note=$('capacityNotice');note.hidden=d.availability.available;note.textContent=d.availability.available?'':'AI capacity is temporarily unavailable. Your credits remain in your account.'}if($('liveCheckout')){let state=await api('live_checkout_status');let square={enabled:false};if(liveSquareWallet){square=await api('live_square_status');await liveSquareWallet.update(square)}if(livePayPalCheckout)livePayPalCheckout.update(state);const pending=!!livePayPalCheckout?.pending(),squarePending=!!liveSquareWallet?.pending();$('liveCheckout').hidden=!state.enabled&&!square.enabled&&!pending&&!squarePending;}$('memoryOn').checked=d.enabled;$('conversations').replaceChildren();for(let c of d.conversations){let row=document.createElement('div'),b=document.createElement('button'),del=document.createElement('button');b.textContent=c.title;b.onclick=run(async()=>{let x=await api('load',{id:c.id});conversation=c.id;chatHistory=x.messages;$('chat').replaceChildren();chatHistory.forEach(m=>add(m.role,m.content));tab('chatPanel')});del.textContent='Delete';del.onclick=run(async()=>{if(!confirm('Delete this conversation?'))return;await api('delete_chat',{id:c.id});if(conversation===c.id)clear();await refresh()});row.append(b,del);$('conversations').append(row)}$('memories').replaceChildren();for(let m of d.memories){let row=document.createElement('div');row.className='entry';row.textContent=m.content;let b=document.createElement('button');b.textContent='Delete';b.onclick=run(async()=>{await api('delete_memory',{id:m.id});await refresh()});row.append(b);$('memories').append(row)}}
+async function refresh(){
+  const accountToken = token;
+  if(!accountToken)return;
+  const state = await api('state');
+  if(token !== accountToken)return;
+  $('creditLabel').textContent = state.balance+' preview credits'+(state.live_balance?' · '+state.live_balance+' purchased credits':'');
+  if(state.availability){
+    const note = $('capacityNotice');
+    note.hidden = state.availability.available;
+    note.textContent = state.availability.available?'':'AI capacity is temporarily unavailable. Your credits remain in your account.';
+  }
+  if($('liveCheckout')){
+    const paypal = await api('live_checkout_status');
+    const square = liveSquareWallet ? await api('live_square_status') : {enabled:false};
+    if(token !== accountToken)return;
+    if(liveSquareWallet)await liveSquareWallet.update(square);
+    if(token !== accountToken)return;
+    livePayPalCheckout?.update(paypal);
+    $('liveCheckout').hidden = !paypal.enabled && !square.enabled
+      && !livePayPalCheckout?.pending() && !liveSquareWallet?.pending();
+  }
+  $('memoryOn').checked = state.enabled;
+  $('conversations').replaceChildren();
+  for(const saved of state.conversations){
+    const row = document.createElement('div');
+    const open = document.createElement('button');
+    const remove = document.createElement('button');
+    open.textContent = saved.title;
+    open.onclick = run(async()=>{
+      const chat = await api('load',{id:saved.id});
+      conversation = saved.id;
+      chatHistory = chat.messages;
+      $('chat').replaceChildren();
+      chatHistory.forEach(message=>add(message.role,message.content));
+      tab('chatPanel');
+    });
+    remove.textContent = 'Delete';
+    remove.onclick = run(async()=>{
+      if(!confirm('Delete this conversation?'))return;
+      await api('delete_chat',{id:saved.id});
+      if(conversation === saved.id)clear();
+      await refresh();
+    });
+    row.append(open,remove);
+    $('conversations').append(row);
+  }
+  $('memories').replaceChildren();
+  for(const memory of state.memories){
+    const row = document.createElement('div');
+    row.className = 'entry';
+    row.textContent = memory.content;
+    const remove = document.createElement('button');
+    remove.textContent = 'Delete';
+    remove.onclick = run(async()=>{await api('delete_memory',{id:memory.id});await refresh()});
+    row.append(remove);
+    $('memories').append(row);
+  }
+}
 function clear(){chatHistory=[];conversation=null;pendingChat=null;$('chat').replaceChildren()}
 $('reset').onclick=()=>{if(!busy){clear();tab('chatPanel')}};
-$('login').onclick=run(async()=>{let d=await api('login',{email:$('email').value,password:$('pw').value});$('pw').value='';token=d.token;user=d.user;if($('walletStack')){await clearWallets();walletAccount=null}clear();$('who').textContent='Signed in to private test account';await refresh();tab(livePayPalCheckout?.pending()?'creditsPanel':'chatPanel')});
-$('logout').onclick=run(async()=>{try{if(token)await api('logout')}finally{token='';user=null;if(livePayPalCheckout)livePayPalCheckout.update({enabled:false,funding_sources:[]});if(liveSquareWallet)await liveSquareWallet.update({enabled:false});$('capacityNotice').hidden=true;$('liveCheckout').hidden=true;if($('walletStack')){await clearWallets();walletAccount=null;$('checkoutHint').textContent='Sign in to your confirmed test customer account in Profile first.'}$('creditLabel').textContent='Preview · no charges';clear();$('conversations').replaceChildren();$('memories').replaceChildren();$('memoryOn').checked=false;$('who').textContent='Not signed in. Chat is temporary.'}});
+async function changeCustomerSession(session, signedOutLabel='Not signed in. Chat is temporary.') {
+  token = session?.token || '';
+  user = token ? session.user : null;
+  clear();
+  $('msg').value = '';
+  $('memoryText').value = '';
+  showStatus('');
+  $('privacyStatus').textContent = '';
+  $('liveStatus').textContent = '';
+  $('finalSaleConsent').checked = false;
+  $('conversations').replaceChildren();
+  $('memories').replaceChildren();
+  $('memoryOn').checked = false;
+  $('capacityNotice').hidden = true;
+  $('liveCheckout').hidden = true;
+  $('creditLabel').textContent = token ? 'Loading credits…' : 'Preview · no charges';
+  $('who').textContent = token ? 'Signed in to private test account' : signedOutLabel;
+  livePayPalCheckout?.update({enabled:false,funding_sources:[]});
+  if(liveSquareWallet)await liveSquareWallet.update({enabled:false});
+  if($('walletStack')){
+    await clearWallets();
+    walletAccount = null;
+    $('checkoutHint').textContent = 'Sign in to your confirmed test customer account in Profile first.';
+  }
+}
+$('login').onclick=run(async()=>{
+  const session = await api('login',{email:$('email').value,password:$('pw').value});
+  $('pw').value = '';
+  await changeCustomerSession(session);
+  await refresh();
+  tab(livePayPalCheckout?.pending()?'creditsPanel':'chatPanel');
+});
+$('logout').onclick=run(async()=>{
+  try{if(token)await api('logout')}
+  finally{await changeCustomerSession(null)}
+});
 $('memoryOn').onchange=run(async()=>{try{await api('memory_toggle',{enabled:$('memoryOn').checked})}finally{if(token)await refresh();else $('memoryOn').checked=false}});
 $('saveMemory').onclick=run(async()=>{await api('save_memory',{content:$('memoryText').value});$('memoryText').value='';await refresh()});
 if($('pause'))$('pause').onclick=run(async()=>{$('pauseState').textContent=(await api('pause')).paused?'Paused':'Running'});if($('resume'))$('resume').onclick=run(async()=>{$('pauseState').textContent=(await api('resume')).paused?'Paused':'Running'});
@@ -321,7 +412,35 @@ if($('abItems')){
  $('metaRun').onclick=act(async()=>{const status=$('metaStatus');status.textContent='Running offline tests…';$('metaResults').textContent='';try{const d=await api('metacognitive_benchmark');$('metaResults').textContent=JSON.stringify(d,null,2);status.textContent='Offline tests completed. Review false positives, missed errors and correction outcomes. No model calls used.'}catch(e){status.textContent='Offline test failed: '+e.message}});
  $('abRefresh').onclick=act(loadAB);document.querySelector('[data-tab="hypothesisPanel"]').addEventListener('click',act(loadAB));
 }
-let restoring=null;async function restoreCustomer(){if(restoring)return restoring;restoring=(async()=>{const d=await api('restore_session');if(d.token){token=d.token;user=d.user;$('who').textContent='Signed in to private test account';await refresh()}return Boolean(d.token)})();try{return await restoring}finally{restoring=null}}
-restoreCustomer().then(ok=>{if(ok&&location.pathname!='/owner'){if(livePayPalCheckout?.pending()){tab('creditsPanel');$('liveStatus').textContent='If you approved the payment, select Complete approved payment.'}else tab('chatPanel')}}).catch(e=>showStatus(e.message));
-setInterval(()=>{if(token)restoreCustomer().then(ok=>{if(!ok){token='';user=null;$('who').textContent='Session expired. Sign in again.';$('creditLabel').textContent='Preview · no charges';clear();$('conversations').replaceChildren();$('memories').replaceChildren();tab('profilePanel')}}).catch(e=>showStatus(e.message))},10*60*1000);
+async function restoreCustomer(initial=false) {
+  if(busy || (!initial && !token))return;
+  busy = true;
+  if(initial)$('login').disabled = true;
+  try {
+    const session = await api('restore_session');
+    if(!session.token){
+      if(token){
+        await changeCustomerSession(null, 'Session expired. Sign in again.');
+        tab('profilePanel');
+      }
+      return;
+    }
+    const changed = user !== session.user;
+    if(changed)await changeCustomerSession(session);
+    else token = session.token;
+    await refresh();
+    if((initial || changed) && location.pathname !== '/owner'){
+      if(livePayPalCheckout?.pending()){
+        tab('creditsPanel');
+        $('liveStatus').textContent = 'If you approved the payment, select Complete approved payment.';
+      }else tab('chatPanel');
+    }
+  }catch(error){showStatus(error.message)}
+  finally{
+    busy = false;
+    if(initial)$('login').disabled = false;
+  }
+}
+restoreCustomer(true);
+setInterval(restoreCustomer,10*60*1000);
 </script></html>
