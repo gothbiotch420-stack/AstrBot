@@ -222,7 +222,16 @@ async function loadAccounts(){const d=await api('owner_accounts');$('ownerAccoun
 if($('finishDeletion'))$('finishDeletion').onclick=run(async()=>{const id=$('closureRequest').value.trim();if(prompt('Type PROCESS ACCOUNT DELETION to permanently close this requested account.')!=='PROCESS ACCOUNT DELETION')return;const d=await api('owner_finish_deletion',{id,confirm:'PROCESS ACCOUNT DELETION'});$('launchRecordStatus').textContent='Account deletion status: '+d.status;$('launchRecords').click()});
 if($('loadAudit'))$('loadAudit').onclick=run(async()=>{const d=await api('owner_audit');$('auditEvents').replaceChildren();for(const a of d.events){const p=document.createElement('p');p.className='entry';p.textContent=a.created_at+' · '+a.scope+' · '+a.target+' · '+(a.blocked?'Restricted':'Restored');$('auditEvents').append(p)}if(!d.events.length)$('auditEvents').textContent='No moderation actions yet.'});
 if($('pauseState'))api('owner_moderation_state').then(d=>{$('pauseState').textContent=d.global?'Paused':'Running'}).catch(e=>showStatus(e.message));
-const customerPrivacy=new window.KishinCustomerPrivacy({api,getAccount:()=>({token,user}),Blob,URL,document,defer:setTimeout,confirmDeletion:()=>prompt('Type DELETE MY ACCOUNT to request account deletion.'),elements:{export:$('exportCustomer'),deletion:$('requestDeletion'),status:$('privacyStatus')}});
+const customerPrivacy=new window.KishinCustomerPrivacy({
+  api,
+  getAccount:()=>({token,user}),
+  Blob,
+  URL,
+  document,
+  defer:(callback,delay)=>window.setTimeout(callback,delay),
+  confirmDeletion:()=>prompt('Type DELETE MY ACCOUNT to request account deletion.'),
+  elements:{export:$('exportCustomer'),deletion:$('requestDeletion'),status:$('privacyStatus')},
+});
 $('exportCustomer').onclick=run(()=>customerPrivacy.exportData());
 $('requestDeletion').onclick=run(()=>customerPrivacy.requestDeletion());
 

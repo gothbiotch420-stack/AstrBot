@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 const require = createRequire(import.meta.url);
 const Privacy = require('../customer-privacy.js');
 const user='11111111-1111-4111-8111-111111111111';
@@ -37,6 +39,35 @@ test('export file bytes retain the verified customer JSON and use a download att
   assert.match(f.elements.status.textContent,/download was requested/);
   assert.equal(f.elements.export.disabled,false);
   assert.deepEqual(f.calls,[{action:'export_customer',data:undefined}]);
+});
+
+test('the customer page schedules export cleanup with the browser timer receiver', async () => {
+  const html = readFileSync(new URL('../customer-preview.html', import.meta.url), 'utf8');
+  const setup = html.slice(
+    html.indexOf('const customerPrivacy='),
+    html.indexOf("$('exportCustomer').onclick"),
+  );
+  const f = fixture();
+  const window = {
+    KishinCustomerPrivacy: Privacy,
+    setTimeout(fn, ms) {
+      if (this !== window) throw new TypeError('Illegal invocation');
+      f.timers.push({fn, ms});
+    },
+  };
+  const fields = {
+    exportCustomer: f.elements.export, requestDeletion: f.elements.deletion,
+    privacyStatus: f.elements.status,
+  };
+  const privacy = runInNewContext(setup + '\ncustomerPrivacy;', {
+    ...f.privacy, window, token: f.account.token, user: f.account.user,
+    setTimeout: window.setTimeout, $: id => fields[id],
+  });
+  await privacy.exportData();
+  assert.match(f.elements.status.textContent, /download was requested/);
+  assert.equal(f.timers.length, 1);
+  f.timers[0].fn();
+  assert.deepEqual(f.revoked, ['blob:fixture']);
 });
 
 test('foreign or malformed export cannot create a file',async()=>{
