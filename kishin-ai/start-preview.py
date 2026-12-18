@@ -1333,13 +1333,31 @@ class Preview(BaseHTTPRequestHandler):
                         # Do not reveal account existence or account-specific throttling.
                         if e.code not in (400,404,422,429):raise
                 return self.js(200,{"ok":True})
-            if a=="reset_password":
-                t=d.get("token","");pw=d.get("password","")
-                if not isinstance(t,str) or not 1<=len(t)<=8192 or not isinstance(pw,str) or not 12<=len(pw)<=72:return self.js(400,{"error":"Invalid recovery request"})
-                sb("/auth/v1/user",t,{"password":pw},"PUT")
-                self.set_customer_cookie("",0)
-                sb("/auth/v1/logout",t,method="POST")
-                return self.js(200,{"ok":True})
+            if a == "reset_password":
+                reset_token = d.get("token", "")
+                password = d.get("password", "")
+                if (
+                    not isinstance(reset_token, str)
+                    or not 1 <= len(reset_token) <= 8192
+                    or not isinstance(password, str)
+                    or not 12 <= len(password) <= 72
+                ):
+                    return self.js(400, {"error": "Enter a password with 12–72 characters."})
+                try:
+                    sb("/auth/v1/user", reset_token, {"password": password}, "PUT")
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 401:
+                        return self.js(401, {"error": "This link is expired or invalid. Request a fresh email."})
+                    raise
+                self.set_customer_cookie("", 0)
+                sessions_revoked = True
+                try:
+                    sb("/auth/v1/logout", reset_token, method="POST")
+                except Exception as exc:
+                    # The password update already succeeded. Report revocation separately.
+                    print("Password update session revocation unconfirmed: " + type(exc).__name__, flush=True)
+                    sessions_revoked = False
+                return self.js(200, {"ok": True, "sessions_revoked": sessions_revoked})
             if a=="login":
                 email=d.get("email","");pw=d.get("password","")
                 if not isinstance(email,str) or not isinstance(pw,str) or not 1<=len(email)<=254 or not 1<=len(pw)<=512:return self.js(400,{"error":"Invalid credentials"})

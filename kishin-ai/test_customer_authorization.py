@@ -177,13 +177,37 @@ class Authorization(unittest.TestCase):
             self.call(
                 "reset_password", token="fixture", password="fixture-long-password"
             ),
-            (200, {"ok": True}),
+            (200, {"ok": True, "sessions_revoked": True}),
         )
+        self.cookie.assert_called_once_with("", 0)
         self.assertEqual(
             self.sb.call_args_list[0].args,
             ("/auth/v1/user", "fixture", {"password": "fixture-long-password"}, "PUT"),
         )
         self.assertEqual(self.sb.call_args_list[1].args, ("/auth/v1/logout", "fixture"))
+
+    def test_reset_success_survives_unconfirmed_session_revocation(self):
+        self.sb.side_effect = [{}, urllib.error.URLError("Fixture connection lost")]
+        self.assertEqual(
+            self.call(
+                "reset_password", token="fixture", password="fixture-long-password"
+            ),
+            (200, {"ok": True, "sessions_revoked": False}),
+        )
+        self.cookie.assert_called_once_with("", 0)
+        self.assertEqual(self.sb.call_count, 2)
+
+    def test_expired_reset_link_does_not_revoke_or_clear_another_session(self):
+        self.sb.side_effect = urllib.error.HTTPError(
+            "https://fixture.invalid", 401, "expired", {}, None
+        )
+        status, body = self.call(
+            "reset_password", token="fixture", password="fixture-long-password"
+        )
+        self.assertEqual(status, 401)
+        self.assertIn("expired or invalid", body["error"])
+        self.cookie.assert_not_called()
+        self.sb.assert_called_once()
 
     def test_registration_remains_owner_only(self):
         self.assertEqual(
