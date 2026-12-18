@@ -15,7 +15,7 @@ test('an interrupted chat send reuses its request ID and renders the saved reply
     $: name => fields[name], busy: false, token: 'fixture', pendingChat: null,
     conversation: null, user: 'fixture-customer', chatHistory: [],
     crypto: {randomUUID: () => `request-${++serial}`},
-    showStatus() {}, refresh() {}, add: (...args) => rendered.push(args),
+    showStatus() {}, refresh() {}, finishCustomerAction() { context.busy = false; }, add: (...args) => rendered.push(args),
     api: async (_action, payload) => {
       requests.push(payload);
       if (requests.length === 1) throw new Error('Fixture connection lost');

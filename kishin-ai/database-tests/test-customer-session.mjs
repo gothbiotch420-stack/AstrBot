@@ -13,7 +13,13 @@ function fixture(session) {
   const tabs = [];
   const requests = [];
   const refreshed = [];
+  const notices = [];
+  let channel;
   const context = {
+    BroadcastChannel: class {
+      constructor() { channel = this; }
+      postMessage(message) { notices.push(message); }
+    },
     $: name => {
       if (name === 'walletStack') return null;
       if (!fields.has(name)) {
@@ -36,7 +42,7 @@ function fixture(session) {
     },
   };
   runInNewContext(actions + restore, context);
-  return {context, tabs, requests, refreshed};
+  return {context, tabs, requests, refreshed, notices, channel};
 }
 
 function assertCleared(context) {
@@ -109,4 +115,73 @@ test('a delayed balance and history response cannot repopulate a cleared custome
   await pending;
   assertCleared(context);
   assert.equal(context.$('creditLabel').textContent, 'Loading credits…');
+});
+
+test('another tab’s sign-in notice triggers a cookie-based account check', async () => {
+  const {context, channel, requests, notices} = fixture({token: 'new-token', user: 'new-user'});
+  channel.onmessage({data: {user: 'ignored', token: 'ignored'}});
+  assert.equal(requests.length, 0);
+  channel.onmessage({data: 'changed'});
+  assert.deepEqual(requests, ['restore_session']);
+  await new Promise(resolve => setImmediate(resolve));
+  assertCleared(context);
+  assert.equal(context.user, 'new-user');
+  assert.deepEqual(notices, []);
+});
+
+test('multiple notices received during an action trigger one session check when it finishes', async () => {
+  const {context, channel, requests} = fixture({token: null});
+  let finish;
+  const action = context.run(() => new Promise(resolve => { finish = resolve; }))();
+  channel.onmessage({data: 'changed'});
+  channel.onmessage({data: 'changed'});
+  assert.equal(requests.length, 0);
+  finish();
+  await action;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['restore_session']);
+  assertCleared(context);
+});
+
+test('successful sign-in and sign-out publish only an account-free notice', async () => {
+  const {context, notices} = fixture({token: 'new-token', user: 'new-user'});
+  context.api = async () => ({token: 'new-token', user: 'new-user'});
+  await context.$('login').onclick();
+  await context.$('logout').onclick();
+  assert.deepEqual(notices, ['changed', 'changed']);
+});
+
+test('authentication requests share one cross-tab lock while ordinary requests proceed', async () => {
+  const authSource = html.slice(html.indexOf('async function api('), html.indexOf('function run(fn)'));
+  const lockNames = [];
+  const requests = [];
+  let release;
+  let queued = Promise.resolve();
+  const context = {
+    token: 'synthetic-token', AbortSignal,
+    navigator: {locks: {
+      request(name, callback) {
+        lockNames.push(name);
+        const task = queued.then(callback);
+        queued = task;
+        return task;
+      },
+    }},
+    async fetch(path, options) {
+      const {action} = JSON.parse(options.body);
+      assert.equal(path, '/preview-api');
+      requests.push(action);
+      if (action === 'restore_session') await new Promise(resolve => { release = resolve; });
+      return {ok: true, json: () => ({ok: true})};
+    },
+  };
+  runInNewContext(authSource, context);
+  const refresh = context.api('restore_session');
+  const login = context.api('login');
+  await context.api('state');
+  assert.deepEqual(lockNames, ['kishin-customer-auth', 'kishin-customer-auth']);
+  assert.deepEqual(requests, ['state', 'restore_session']);
+  release();
+  await Promise.all([refresh, login]);
+  assert.deepEqual(requests, ['state', 'restore_session', 'login']);
 });
