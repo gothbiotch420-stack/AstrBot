@@ -116,6 +116,62 @@ class ChatFulfillment(unittest.TestCase):
         self.generated.assert_not_called()
         self.assert_no_spend()
 
+    def test_local_calculation_uses_no_model_attempt_when_capacity_is_full(self):
+        self.api.ns["effective_model_budget"].return_value = {"remaining": 0}
+        self.api.ns["calls"] = [42] * 20
+        status, result = self.call("calculate 12 * 7", id=UID)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["reply"], "12 * 7 = 84.")
+        self.assertEqual(self.api.ns["calls"], [42] * 20)
+        self.api.ns["effective_model_budget"].assert_not_called()
+        self.generated.assert_not_called()
+        self.assertFalse(any("chat_messages?" in path for path in self.sb_paths))
+        writes = [
+            call for call in self.api.rpc.call_args_list
+            if call.args[0] == "kishin_store_reply"
+        ]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0].args[1]["p_request"], UID)
+
+    def test_local_memory_recall_works_when_model_budget_service_is_unavailable(self):
+        self.memory_enabled = True
+        self.api.ns["effective_model_budget"].side_effect = RuntimeError("Budget unavailable")
+        status, result = self.call("What did I save in my memory?")
+        self.assertEqual(status, 200)
+        self.assertIn("silver crescent moon", result["reply"])
+        self.api.ns["effective_model_budget"].assert_not_called()
+        self.generated.assert_not_called()
+
+    def test_memory_opt_out_does_not_read_saved_memory_for_local_recall(self):
+        status, result = self.call("What did I save in my memory?")
+        self.assertEqual(status, 200)
+        self.assertIn("don't have any saved details", result["reply"])
+        self.assertFalse(any("customer_memories?" in path for path in self.sb_paths))
+        self.generated.assert_not_called()
+
+    def test_approved_preference_reply_uses_no_model_attempt(self):
+        status, result = self.call("what's your favorite way to unwind?")
+        self.assertEqual(status, 200)
+        self.assertTrue(result["reply"])
+        self.api.ns["effective_model_budget"].assert_not_called()
+        self.generated.assert_not_called()
+
+    def test_local_reply_still_requires_credits(self):
+        self.preview_balance = 0
+        self.assertEqual(self.call("calculate 12 * 7")[0], 402)
+        self.api.ns["effective_model_budget"].assert_not_called()
+        self.generated.assert_not_called()
+        self.assert_no_spend()
+
+    def test_local_reply_respects_a_paused_conversation(self):
+        self.api.ns["moderation"].return_value = {
+            "account": False, "global": False, "conversation": True,
+        }
+        self.assertEqual(self.call("calculate 12 * 7", id=UID)[0], 503)
+        self.api.ns["effective_model_budget"].assert_not_called()
+        self.generated.assert_not_called()
+        self.assert_no_spend()
+
     def test_unavailable_budget_does_not_generate_or_spend(self):
         self.api.ns["effective_model_budget"].side_effect = RuntimeError(
             "Budget unavailable"

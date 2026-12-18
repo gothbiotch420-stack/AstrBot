@@ -12,6 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from contextual_identity import approved_preference_reply
+from logic_solver import solve_supported
+
 UID = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
 
@@ -48,10 +51,19 @@ class Authorization(unittest.TestCase):
             "sb": self.sb,
             "credit_rpc": self.rpc,
             "persona_read": Mock(return_value=[]),
+            "approved_preference_reply": approved_preference_reply,
+            "solve_supported": solve_supported,
         }
+        local_functions = [
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name in {"offline_reply", "explicit_memory_recall", "topic_words"}
+        ]
         exec(
             compile(
-                ast.Module(body=[method], type_ignores=[]), "<api-dispatcher>", "exec"
+                ast.Module(body=[*local_functions, method], type_ignores=[]),
+                "<api-dispatcher>",
+                "exec",
             ),
             self.ns,
         )
