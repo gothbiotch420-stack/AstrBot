@@ -56,8 +56,11 @@ class Authorization(unittest.TestCase):
         }
         local_functions = [
             node for node in tree.body
-            if isinstance(node, ast.FunctionDef)
-            and node.name in {"offline_reply", "explicit_memory_recall", "topic_words"}
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef))
+            and node.name in {
+                "offline_reply", "explicit_memory_recall", "topic_words",
+                "ModelAllowanceExhausted", "model_capacity_notice",
+            }
         ]
         exec(
             compile(

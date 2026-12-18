@@ -180,6 +180,45 @@ class ChatFulfillment(unittest.TestCase):
         self.generated.assert_not_called()
         self.assert_no_spend()
 
+    def test_model_allowance_ends_during_generation_without_spending(self):
+        self.api.ns["effective_model_budget"].side_effect = [
+            {"remaining": 1},
+            {"remaining": 0, "seconds_until_slot": 123},
+        ]
+        self.generated.side_effect = self.api.ns["ModelAllowanceExhausted"]()
+        status, result = self.call()
+        self.assertEqual(status, 503)
+        self.assertIn("No credits were charged", result["error"])
+        self.assertIn("about 3 minutes", result["error"])
+        self.assertEqual(result["retry_after_seconds"], 123)
+        self.generated.assert_called_once()
+        self.assert_no_spend()
+
+    def test_model_allowance_notice_survives_a_failed_wait_lookup(self):
+        self.api.ns["effective_model_budget"].side_effect = [
+            {"remaining": 1}, RuntimeError("Fixture budget service unavailable"),
+        ]
+        self.generated.side_effect = self.api.ns["ModelAllowanceExhausted"]()
+        status, result = self.call()
+        self.assertEqual(status, 503)
+        self.assertIn("No credits were charged", result["error"])
+        self.assertEqual(result["retry_after_seconds"], 0)
+        self.assert_no_spend()
+
+    def test_provider_rate_limit_reports_its_own_wait_without_spending(self):
+        for wait in (75, 0):
+            with self.subTest(wait=wait):
+                self.generated.side_effect = self.api.ns["ModelAllowanceExhausted"](
+                    retry_after_seconds=wait
+                )
+                self.api.ns["effective_model_budget"].reset_mock()
+                status, result = self.call()
+                self.assertEqual(status, 503)
+                self.assertIn("No credits were charged", result["error"])
+                self.assertEqual(result["retry_after_seconds"], wait)
+                self.api.ns["effective_model_budget"].assert_called_once()
+        self.assert_no_spend()
+
     def test_provider_failure_does_not_spend(self):
         self.generated.side_effect = RuntimeError("Provider unavailable")
         self.assertEqual(self.call()[0], 503)

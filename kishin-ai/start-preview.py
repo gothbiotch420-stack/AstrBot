@@ -416,7 +416,7 @@ def conversational_reply(items,memory=None):
     issues=style_issues(draft,finish,latest)+repeated_opening(draft,context[:-1])
     if not issues:return draft
     if len(calls)>=MODEL_ATTEMPT_LIMIT:
-        raise RuntimeError("Conversation style check requires another model call; free review allowance exhausted")
+        raise ModelAllowanceExhausted("Free AI allowance exhausted before the reply could be reviewed.")
     calls.append(time.time())
     packet={"message":latest,"context":context[:-1],"draft":draft,"issues":issues,"examples":examples}
     revised,reason=model_completion(safety+"\n"+IDENTITY_RULES+"\n"+voice+"\nRewrite the draft into a direct, natural reply to the original message. Do not explain your changes. Return only the reply.",[{"role":"user","content":json.dumps(packet,ensure_ascii=False)}],120,0.45)
@@ -453,7 +453,7 @@ def contextual_identity_reply(message):
     # No creator profile, owner examples, memories or earlier assistant claims.
     # Reserve room for one generator call and one verifier; first call is
     # already counted by generate(). Never deliver an unverified draft.
-    if len(calls)>=MODEL_ATTEMPT_LIMIT:raise RuntimeError("Free allowance insufficient for identity verification")
+    if len(calls)>=MODEL_ATTEMPT_LIMIT:raise ModelAllowanceExhausted("Free allowance insufficient for identity verification")
     for attempt in range(2):
         if attempt:
             if len(calls)>MODEL_ATTEMPT_LIMIT-2:break
@@ -534,9 +534,8 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     grounded=lambda s: not (obvious_experience_claim(s) or identity_issue(s) or personal_grounding_issue(s) or (architecture_question(latest) and permission_issue(s)))
     relevance_flags=[] if special else relevance_issues(latest,draft)
     if not evidence_task and not incomplete and grounded(draft) and not relevance_flags:return draft
-    if len(calls)>=MODEL_ATTEMPT_LIMIT:
-        if incomplete or not grounded(draft):raise RuntimeError("Response did not pass completion or grounding checks; free review allowance exhausted. No paid fallback.")
-        return draft
+    if len(calls) >= MODEL_ATTEMPT_LIMIT:
+        raise ModelAllowanceExhausted("Free AI allowance exhausted before the reply could be reviewed.")
     calls.append(time.time())
     # Keep the original question explicit. Do not replay the persona prompt or
     # add an ambiguous follow-up turn after the draft.
@@ -655,6 +654,39 @@ def topic_words(value):
     stop=set("about what which when where why how this that these those with from have has had will would could should does did can may might must into than then them they their there here your you our and the for not are was were been being but all some any only more also please answer question draft says identify explain briefly rewrite conclusion".split())
     return set(re.findall(r"[a-z]{4,}",str(value).lower()))-stop
 
+class ModelAllowanceExhausted(RuntimeError):
+    """The app or provider could not accept another model attempt."""
+
+    def __init__(self, message="", *, retry_after_seconds=None):
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+def model_capacity_notice(wait):
+    """Describe an unavailable model slot and its retry interval.
+
+    Args:
+        wait: Number of seconds until another attempt, or zero if unknown.
+
+    Returns:
+        The customer-visible error and retry interval.
+    """
+    message = "AI capacity is temporarily full. No credits were charged."
+    if 0 < wait < 60:
+        message += " Try again in about a minute."
+    elif 60 <= wait < 3600:
+        minutes = (wait + 59) // 60
+        unit = "minute" if minutes == 1 else "minutes"
+        message += f" Try again in about {minutes} {unit}."
+    elif wait >= 3600:
+        hours = (wait + 3599) // 3600
+        unit = "hour" if hours == 1 else "hours"
+        message += f" Try again in about {hours} {unit}."
+    else:
+        message += " Please try again later."
+    return {"error": message, "retry_after_seconds": wait}
+
+
 def effective_model_budget(now):
     # Both limits apply. A process restart must not make persisted attempts disappear.
     local = max(0,MODEL_ATTEMPT_LIMIT-len(calls))
@@ -670,10 +702,21 @@ def effective_model_budget(now):
 def model_completion(prompt,items,max_tokens,temperature):
     # Reserve every actual provider attempt, including retries and research, before network I/O.
     # Fail closed when the durable budget is unavailable; never switch to a paid fallback.
-    if credit_rpc("kishin_reserve_model_attempt",{}) is not True:
-        raise RuntimeError("Free AI allowance exhausted. Please try again later. No paid fallback.")
+    reserved = credit_rpc("kishin_reserve_model_attempt", {})
+    if reserved is False:
+        raise ModelAllowanceExhausted("Free AI allowance exhausted. Please try again later.")
+    if reserved is not True:
+        raise RuntimeError("Persistent AI allowance unavailable")
     req=urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions",data=json.dumps({"model":MODEL,"messages":[{"role":"system","content":prompt}]+items,"max_tokens":max_tokens,"temperature":temperature}).encode(),headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},method="POST")
-    with urllib.request.urlopen(req,timeout=25) as res:d=json.loads(res.read(1000000))
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            d = json.loads(res.read(1000000))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 429:
+            raise
+        retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+        wait = int(retry_after) if re.fullmatch(r"[0-9]{1,5}", retry_after) else 0
+        raise ModelAllowanceExhausted("AI provider rate limited the attempt.", retry_after_seconds=wait) from exc
     usage=d.get("usage",{})
     if isinstance(usage,dict):
         measured={k:usage[k] for k in ("prompt_tokens","completion_tokens","total_tokens") if type(usage.get(k)) is int and usage[k]>=0}
@@ -1510,26 +1553,24 @@ class Preview(BaseHTTPRequestHandler):
                     calls[:] = [t for t in calls if now - t < 86400]
                     budget = effective_model_budget(now)
                     if budget["remaining"] < 1:
-                        wait = budget["seconds_until_slot"]
-                        message = "AI capacity is temporarily full. No credits were charged."
-                        if 0 < wait < 60:
-                            message += " Try again in about a minute."
-                        elif 60 <= wait < 3600:
-                            minutes = (wait + 59) // 60
-                            unit = "minute" if minutes == 1 else "minutes"
-                            message += f" Try again in about {minutes} {unit}."
-                        elif wait >= 3600:
-                            hours = (wait + 3599) // 3600
-                            unit = "hour" if hours == 1 else "hours"
-                            message += f" Try again in about {hours} {unit}."
-                        else:
-                            message += " Please try again later."
-                        return self.js(503, {"error": message, "retry_after_seconds": wait})
+                        return self.js(503, model_capacity_notice(budget["seconds_until_slot"]))
                     history = rest(
                         "chat_messages",
                         own + "&conversation_id=eq." + ident + "&select=role,content&order=created_at.desc,id.desc&limit=8",
                     ) if ident is not None else []
-                    response = generate([*reversed(history), {"role": "user", "content": msg}], memory)
+                    try:
+                        response = generate([*reversed(history), {"role": "user", "content": msg}], memory)
+                    except ModelAllowanceExhausted as exc:
+                        wait = exc.retry_after_seconds
+                        if wait is None:
+                            wait = 0
+                            try:
+                                budget = effective_model_budget(time.time())
+                                if budget["remaining"] == 0:
+                                    wait = budget["seconds_until_slot"]
+                            except (OSError, RuntimeError, ValueError):
+                                pass
+                        return self.js(503, model_capacity_notice(wait))
                 # Validated deterministic review signals are advisory; only a narrow,
                 # high-confidence relevance failure prevents delivery and credit deduction.
                 from live_review import live_findings
