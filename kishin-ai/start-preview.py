@@ -1616,7 +1616,7 @@ class Preview(BaseHTTPRequestHandler):
             print("Preview request failure: "+type(e).__name__,flush=True)
             return self.js(503,{"error":"Private preview request failed ("+type(e).__name__+")"})
     def paypal_webhook(self):
-        if not READY:return self.js(503,{"error":"Service unavailable"})
+        # Existing payment reconciliation is independent of preview and AI readiness.
         try:
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=131072 or self.headers.get("Content-Type","").split(";")[0].strip().lower()!="application/json":return self.js(400,{"error":"Invalid notification"})

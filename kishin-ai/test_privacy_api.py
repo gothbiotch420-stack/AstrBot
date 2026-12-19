@@ -132,7 +132,7 @@ class PrivacyAPI(unittest.TestCase):
         )
         self.rpc.assert_not_called()
 
-    def test_retryable_webhook_failure_returns_service_unavailable(self):
+    def test_payment_webhooks_return_retryable_errors_even_if_preview_is_locked(self):
         for method, target in (
             ("paypal_webhook", "live_checkout_service.reconcile_capture_event"),
             ("square_webhook", "square_checkout_service.reconcile"),
@@ -148,11 +148,30 @@ class PrivacyAPI(unittest.TestCase):
             request.js = lambda status, data: responses.append((status, data))
             with (
                 self.subTest(method=method),
-                patch.dict(self.globals, {"READY": True}),
+                patch.dict(self.globals, {"READY": False}),
                 patch(target, side_effect=RuntimeError("Local order unavailable")),
             ):
                 getattr(request, method)()
             self.assertEqual(
                 responses, [(503, {"error": "Reconciliation unavailable"})]
             )
+        self.rpc.assert_not_called()
+
+
+    def test_locked_preview_keeps_paypal_signature_verification_in_place(self):
+        request = object.__new__(self.handler)
+        request.path = "/webhooks/paypal"
+        raw = b'{"event_type":"PAYMENT.CAPTURE.COMPLETED"}'
+        request.headers = {
+            "Content-Length": str(len(raw)),
+            "Content-Type": "application/json",
+        }
+        request.rfile = io.BytesIO(raw)
+        request.js = lambda status, data: (status, data)
+        with patch.dict(self.globals, {"READY": False}):
+            self.assertEqual(
+                request.do_POST(),
+                (403, {"error": "Invalid notification signature"}),
+            )
+        self.read.assert_not_called()
         self.rpc.assert_not_called()
