@@ -1462,6 +1462,16 @@ class Preview(BaseHTTPRequestHandler):
             own="user_id=eq."+uid
             def rest(table,query="",body=None,method="GET",prefer=""):
                 return sb("/rest/v1/"+table+("?"+query if query else ""),token,body,method,prefer)
+            if a == "recover_chat":
+                request_id = d.get("request_id")
+                if not uuid_ok(request_id):
+                    return self.js(400, {"error": "Invalid request ID"})
+                receipts = rest(
+                    "chat_messages",
+                    own + "&chat_request_id=eq." + request_id
+                    + "&role=eq.assistant&select=conversation_id&limit=1",
+                )
+                return self.js(200, {"id": receipts[0]["conversation_id"] if receipts else None})
             profiles=rest("customer_profiles",own+"&select=memory_enabled")
             if not profiles:
                 rest("customer_profiles",body={"user_id":uid,"memory_enabled":False},method="POST")

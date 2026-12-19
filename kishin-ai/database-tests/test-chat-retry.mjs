@@ -10,10 +10,12 @@ test('an interrupted chat send reuses its request ID and renders the saved reply
   const fields = {form: {}, msg: {value: 'fictional draft'}, send: {disabled: false}};
   const requests = [];
   const rendered = [];
+  const receipts = [];
   let serial = 0;
   const context = {
     $: name => fields[name], busy: false, token: 'fixture', pendingChat: null,
     conversation: null, user: 'fixture-customer', chatHistory: [],
+    updateChatReceipt: receipt => receipts.push(receipt && {...receipt}),
     crypto: {randomUUID: () => `request-${++serial}`},
     showStatus() {}, refresh() {}, finishCustomerAction() { context.busy = false; }, add: (...args) => rendered.push(args),
     api: async (_action, payload) => {
@@ -27,8 +29,10 @@ test('an interrupted chat send reuses its request ID and renders the saved reply
   await submit();
   assert.equal(fields.msg.value, 'fictional draft');
   assert.equal(rendered.length, 0);
+  assert.deepEqual(receipts, [{user: 'fixture-customer', id: 'request-1'}]);
   await submit();
   assert.equal(requests[0].request_id, requests[1].request_id);
+  assert.equal(receipts.at(-1), null);
   assert.deepEqual(rendered, [['user', 'fictional draft'], ['assistant', 'fictional reply']]);
   fields.msg.value = 'fictional draft';
   await submit();

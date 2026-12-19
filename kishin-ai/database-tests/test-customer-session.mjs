@@ -5,17 +5,23 @@ import {runInNewContext} from 'node:vm';
 
 const html = readFileSync(new URL('../customer-preview.html', import.meta.url), 'utf8');
 const actions = html.slice(html.indexOf('function run(fn)'), html.indexOf("async function refresh()"))
-  + html.slice(html.indexOf('function clear(){'), html.indexOf("$('memoryOn').onchange="));
+  + html.slice(html.indexOf('function storedChatReceipt()'), html.indexOf("$('memoryOn').onchange="));
 const restore = html.slice(html.indexOf('async function restoreCustomer('), html.indexOf('restoreCustomer(true);'));
 
 function fixture(session) {
   const fields = new Map();
+  const storage = new Map();
   const tabs = [];
   const requests = [];
   const refreshed = [];
   const notices = [];
   let channel;
   const context = {
+    sessionStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
     BroadcastChannel: class {
       constructor() { channel = this; }
       postMessage(message) { notices.push(message); }
@@ -107,7 +113,7 @@ test('a delayed balance and history response cannot repopulate a cleared custome
     assert.equal(action, 'state');
     return new Promise(resolve => { respond = resolve; });
   };
-  const refreshSource = html.slice(html.indexOf('async function refresh()'), html.indexOf('function clear(){'));
+  const refreshSource = html.slice(html.indexOf('async function refresh()'), html.indexOf('function storedChatReceipt()'));
   runInNewContext(refreshSource, context);
   const pending = context.refresh();
   await context.changeCustomerSession({token: 'new-token', user: 'new-user'});
@@ -121,7 +127,7 @@ test('capacity status reports a known wait and clears stale notices on recovery'
   const {context} = fixture(null);
   const state = {balance: 5, conversations: [], memories: []};
   context.api = async action => action === 'state' ? state : {enabled: false};
-  const refreshSource = html.slice(html.indexOf('async function refresh()'), html.indexOf('function clear(){'));
+  const refreshSource = html.slice(html.indexOf('async function refresh()'), html.indexOf('function storedChatReceipt()'));
   runInNewContext(refreshSource, context);
   const note = context.$('capacityNotice');
   for(const [wait, estimate] of [[45, '1 minute'], [91, '2 minutes'], [3601, '2 hours']]){
@@ -282,4 +288,86 @@ test('an expired request checks the cookie once and clears the account if refres
   assert.deepEqual(requested, ['state', 'restore_session']);
   assertCleared(context);
   assert.deepEqual(tabs, ['profilePanel']);
+});
+
+test('a chat timeout unlocks Send and retries the same draft with the original request ID', async () => {
+  const {context} = fixture(null);
+  const apiSource = html.slice(html.indexOf('async function api('), html.indexOf('function run(fn)'));
+  const submitSource = html.slice(html.indexOf("$('form').onsubmit="), html.indexOf('async function paymentRefresh'));
+  const sent = [];
+  let uuids = 0;
+  let status = '';
+  context.crypto = {randomUUID: () => 'fixture-request-' + ++uuids};
+  context.showStatus = message => { status = message; };
+  context.add = () => {};
+  context.AbortSignal = {timeout(ms) {
+    assert.equal(ms, 120000);
+    return {aborted: false};
+  }};
+  context.fetch = async (path, options) => {
+    assert.equal(path, '/preview-api');
+    sent.push(JSON.parse(options.body));
+    if (sent.length === 1) {
+      options.signal.aborted = true;
+      throw Error('fixture timeout');
+    }
+    return {ok: true, json: async () => ({id: 'old-conversation', reply: 'saved reply'})};
+  };
+  context.pendingChat = null;
+  context.$('msg').value = 'fictional interrupted chat';
+  runInNewContext(apiSource + submitSource, context);
+  await context.$('form').onsubmit({preventDefault() {}});
+  assert.match(status, /resend the same message/);
+  assert.equal(context.$('send').disabled, false);
+  assert.equal(context.$('msg').value, 'fictional interrupted chat');
+  await context.$('form').onsubmit({preventDefault() {}});
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.equal(uuids, 1);
+  assert.equal(context.$('msg').value, '');
+  assert.equal(context.pendingChat, null);
+});
+
+test('a reloaded customer can check a saved reply without resending or storing the message', async () => {
+  const {context} = fixture(null);
+  const receipt = JSON.stringify({user: 'old-user', id: 'fixture-request'});
+  context.sessionStorage.setItem('kishin-chat-receipt', receipt);
+  const calls = [];
+  const rendered = [];
+  let status = '';
+  context.showStatus = value => { status = value; };
+  context.add = (role, content) => rendered.push([role, content]);
+  let saved = false;
+  context.api = async (action, payload) => {
+    calls.push([action, JSON.parse(JSON.stringify(payload))]);
+    if (action === 'recover_chat') return {id: saved ? 'saved-conversation' : null};
+    if (action === 'load') return {messages: [{role: 'assistant', content: 'fictional saved response'}]};
+    throw Error('Unexpected action');
+  };
+  await context.changeCustomerSession({user: 'old-user', token: 'fresh-token'});
+  assert.equal(context.$('checkSavedReply').hidden, false);
+  await context.$('checkSavedReply').onclick();
+  assert.match(status, /No saved reply was found yet/);
+  assert.equal(context.sessionStorage.getItem('kishin-chat-receipt'), receipt);
+  saved = true;
+  await context.$('checkSavedReply').onclick();
+  assert.deepEqual(calls, [
+    ['recover_chat', {request_id: 'fixture-request'}],
+    ['recover_chat', {request_id: 'fixture-request'}],
+    ['load', {id: 'saved-conversation'}],
+  ]);
+  assert.deepEqual(rendered, [['assistant', 'fictional saved response']]);
+  assert.equal(context.conversation, 'saved-conversation');
+  assert.equal(context.sessionStorage.getItem('kishin-chat-receipt'), null);
+  assert.equal(context.$('checkSavedReply').hidden, true);
+});
+
+test('switching customers discards the previous account’s saved-reply marker', async () => {
+  const {context} = fixture(null);
+  context.sessionStorage.setItem('kishin-chat-receipt', JSON.stringify({
+    user: 'old-user', id: 'fixture-request',
+  }));
+  await context.changeCustomerSession({user: 'new-user', token: 'new-token'});
+  assert.equal(context.sessionStorage.getItem('kishin-chat-receipt'), null);
+  assert.equal(context.$('checkSavedReply').hidden, true);
 });

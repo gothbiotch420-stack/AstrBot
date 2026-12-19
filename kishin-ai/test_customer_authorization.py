@@ -129,6 +129,30 @@ class Authorization(unittest.TestCase):
             (503, {"error": "Model capacity could not be verified."}),
         )
 
+    def test_recover_chat_is_a_read_only_lookup_for_the_authenticated_customer(self):
+        order = []
+        def read(path, *args):
+            order.append(path)
+            if path == "/auth/v1/user":
+                return {"id": UID, "email_confirmed_at": "fixture"}
+            if path.startswith("/rest/v1/chat_messages?"):
+                return [{"conversation_id": OTHER}]
+            self.fail(f"Unexpected storage access: {path}")
+
+        self.sb.side_effect = read
+        self.assertEqual(self.call("recover_chat", request_id=UID)[0], 401)
+        self.assertEqual(self.call("recover_chat", token="fixture", request_id="invalid")[0], 400)
+        self.assertEqual(
+            self.call("recover_chat", token="fixture", request_id=UID, user_id=OTHER),
+            (200, {"id": OTHER}),
+        )
+        self.assertEqual(
+            order[-1],
+            "/rest/v1/chat_messages?user_id=eq." + UID + "&chat_request_id=eq."
+            + UID + "&role=eq.assistant&select=conversation_id&limit=1",
+        )
+        self.rpc.assert_not_called()
+
     def test_privacy_requires_sign_in(self):
         for action in ("export_customer", "request_account_deletion"):
             self.assertEqual(self.call(action, user_id=OTHER)[0], 401)
@@ -310,6 +334,49 @@ class Authorization(unittest.TestCase):
         status, data = self.call("export_customer", token="fixture")
         self.assertEqual(status, 403)
         self.assertEqual(data["code"], "customer_account_closing")
+        self.rpc.assert_not_called()
+
+    def test_checkout_does_not_open_without_provider_eligibility(self):
+        # All operational settings are ready, but neither merchant review is approved.
+        settings = {
+            "KISHIN_LIVE_CHECKOUT": "yes",
+            "KISHIN_CAPACITY_APPROVED": "yes",
+            "KISHIN_REFUND_POLICY_APPROVED": "yes",
+            "KISHIN_LIVE_FULFILLMENT_APPROVED": "yes",
+            "KISHIN_LIVE_WEBHOOK_RECONCILIATION_APPROVED": "yes",
+            "KISHIN_VENMO_APPROVED": "yes",
+            "PAYPAL_LIVE_CLIENT_ID": "fixture-client",
+            "PAYPAL_LIVE_CLIENT_SECRET": "fixture-secret",
+            "PAYPAL_LIVE_MERCHANT_ID": "fixture-merchant",
+            "PAYPAL_LIVE_WEBHOOK_ID": "fixture-webhook",
+            "SQUARE_LIVE_APPLICATION_ID": "fixture-app",
+            "SQUARE_LIVE_ACCESS_TOKEN": "fixture-access",
+            "SQUARE_LIVE_LOCATION_ID": "fixture-location",
+            "SQUARE_LIVE_MERCHANT_ID": "fixture-merchant",
+            "SQUARE_LIVE_WEBHOOK_SIGNATURE_KEY": "fixture-signature",
+            "SQUARE_LIVE_WEBHOOK_URL": "https://fixture.invalid/webhooks/square",
+        }
+        with (
+            patch.dict(os.environ, settings, clear=True),
+            patch("paypal_live_adapter.request") as paypal,
+            patch("square_live_adapter.request") as square,
+        ):
+            self.assertEqual(
+                self.call("live_checkout_status", token="fixture"),
+                (200, {"enabled": False, "funding_sources": []}),
+            )
+            self.assertEqual(
+                self.call("live_square_status", token="fixture"),
+                (200, {"enabled": False}),
+            )
+            for action in ("live_checkout_create", "live_square_pay"):
+                with self.subTest(action=action):
+                    self.assertEqual(
+                        self.call(action, token="fixture", request_id=UID)[0],
+                        503,
+                    )
+            paypal.assert_not_called()
+            square.assert_not_called()
         self.rpc.assert_not_called()
 
     def test_square_actions_require_customer_authentication(self):
