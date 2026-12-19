@@ -1256,6 +1256,22 @@ class Preview(BaseHTTPRequestHandler):
                 if row["provider"]!="paypal" or row["status"] not in ("verified","refunded") or not row.get("capture_id"):return self.js(409,{"error":"Only captured PayPal orders can be reconciled here"})
                 from paypal_refunds import reconcile
                 return self.js(200,reconcile(row,credit_rpc,expected_refund=refund))
+            if a == "owner_model_capacity":
+                if not self.authorized():
+                    return self.js(403, {"error": "Owner authorization required"})
+                from live_checkout import PACKAGES
+
+                now = time.time()
+                calls[:] = [t for t in calls if now - t < 86400]
+                try:
+                    budget = effective_model_budget(now)
+                except (OSError, RuntimeError, ValueError):
+                    return self.js(503, {"error": "Model capacity could not be verified."})
+                return self.js(200, {
+                    "remaining": budget["remaining"],
+                    "limit": budget["limit"],
+                    "smallest_package": min(PACKAGES),
+                })
             if a=="owner_moderation_state":
                 return self.js(200,moderation())
             if a in ("owner_chats","owner_review","owner_chat_pause","owner_accounts","owner_account_pause","owner_audit"):
@@ -1434,14 +1450,14 @@ class Preview(BaseHTTPRequestHandler):
             if not isinstance(token,str) or not 1<=len(token)<=8192:return self.js(401,{"error":"Sign in first"})
             try:u=sb("/auth/v1/user",token)
             except urllib.error.HTTPError as exc:
-                if exc.code in (401,403):return self.js(401,{"error":"Session expired. Sign in again."})
+                if exc.code in (401,403):return self.js(401,{"error":"Session expired. Sign in again.","code":"customer_session_expired"})
                 raise
             uid=u["id"]
             if not uuid_ok(uid) or not u.get("email_confirmed_at"):return self.js(403,{"error":"Confirmed test account required"})
             if a=="logout":
                 sb("/auth/v1/logout",token,method="POST")
                 return self.js(200,{"ok":True})
-            if persona_read("kishin_privacy_requests?user_id=eq."+uid+"&processing_started_at=not.is.null&select=id&limit=1"):return self.js(403,{"error":"Account closure in progress or completed"})
+            if persona_read("kishin_privacy_requests?user_id=eq."+uid+"&processing_started_at=not.is.null&select=id&limit=1"):return self.js(403,{"error":"Account closure in progress or completed","code":"customer_account_closing"})
             own="user_id=eq."+uid
             def rest(table,query="",body=None,method="GET",prefer=""):
                 return sb("/rest/v1/"+table+("?"+query if query else ""),token,body,method,prefer)

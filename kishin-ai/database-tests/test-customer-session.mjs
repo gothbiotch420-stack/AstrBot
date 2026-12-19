@@ -117,6 +117,29 @@ test('a delayed balance and history response cannot repopulate a cleared custome
   assert.equal(context.$('creditLabel').textContent, 'Loading credits…');
 });
 
+test('capacity status reports a known wait and clears stale notices on recovery', async () => {
+  const {context} = fixture(null);
+  const state = {balance: 5, conversations: [], memories: []};
+  context.api = async action => action === 'state' ? state : {enabled: false};
+  const refreshSource = html.slice(html.indexOf('async function refresh()'), html.indexOf('function clear(){'));
+  runInNewContext(refreshSource, context);
+  const note = context.$('capacityNotice');
+  for(const [wait, estimate] of [[45, '1 minute'], [91, '2 minutes'], [3601, '2 hours']]){
+    state.availability = {available: false, retry_after_seconds: wait};
+    await context.refresh();
+    assert.equal(note.hidden, false);
+    assert.match(note.textContent, new RegExp(estimate));
+  }
+  state.availability.retry_after_seconds = null;
+  await context.refresh();
+  assert.equal(note.hidden, false);
+  assert.doesNotMatch(note.textContent, /estimated/);
+  state.availability = {available: true, retry_after_seconds: 0};
+  await context.refresh();
+  assert.equal(note.hidden, true);
+  assert.equal(note.textContent, '');
+});
+
 test('another tab’s sign-in notice triggers a cookie-based account check', async () => {
   const {context, channel, requests, notices} = fixture({token: 'new-token', user: 'new-user'});
   channel.onmessage({data: {user: 'ignored', token: 'ignored'}});
@@ -203,4 +226,60 @@ test('the API translates a gateway HTML error without exposing parser details', 
     ok: false, status: 402, json: () => ({error: 'No credits remaining'}),
   });
   await assert.rejects(context.api('chat'), {message: 'No credits remaining'});
+});
+
+test('confirmed closure clears the active account without waiting for the periodic refresh', async () => {
+  const {context, tabs} = fixture(null);
+  const source = html.slice(html.indexOf('async function api('), html.indexOf('function run(fn)'));
+  context.fetch = async () => ({
+    ok: false,
+    status: 403,
+    json: async () => ({code: 'customer_account_closing', error: 'Account closure in progress or completed'}),
+  });
+  runInNewContext(source, context);
+  await assert.rejects(context.api('state'), /Account closure/);
+  assertCleared(context);
+  assert.equal(context.token, '');
+  assert.deepEqual(tabs, ['profilePanel']);
+});
+
+test('a closure rejection for an earlier session leaves the current account alone', async () => {
+  const {context, tabs} = fixture(null);
+  const source = html.slice(html.indexOf('async function api('), html.indexOf('function run(fn)'));
+  let respond;
+  context.fetch = () => new Promise(resolve => { respond = resolve; });
+  runInNewContext(source, context);
+  const request = context.api('state');
+  context.token = 'new-token';
+  context.user = 'new-user';
+  respond({
+    ok: false,
+    status: 403,
+    json: async () => ({code: 'customer_account_closing', error: 'Account closure in progress or completed'}),
+  });
+  await assert.rejects(request, /Account closure/);
+  assert.equal(context.token, 'new-token');
+  assert.equal(context.user, 'new-user');
+  assert.deepEqual(tabs, []);
+});
+
+test('an expired request checks the cookie once and clears the account if refresh is rejected', async () => {
+  const {context, tabs} = fixture(null);
+  context.navigator = {};
+  context.AbortSignal = AbortSignal;
+  const source = html.slice(html.indexOf('async function api('), html.indexOf('function run(fn)'));
+  const requested = [];
+  context.fetch = async (_path, options) => {
+    const {action} = JSON.parse(options.body);
+    requested.push(action);
+    return action === 'restore_session'
+      ? {ok: true, json: async () => ({token: null})}
+      : {ok: false, status: 401, json: async () => ({code: 'customer_session_expired', error: 'Session expired.'})};
+  };
+  runInNewContext(source, context);
+  await assert.rejects(context.api('state'), /Session expired/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requested, ['state', 'restore_session']);
+  assertCleared(context);
+  assert.deepEqual(tabs, ['profilePanel']);
 });

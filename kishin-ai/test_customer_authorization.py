@@ -94,6 +94,7 @@ class Authorization(unittest.TestCase):
             "owner_chats",
             "owner_review",
             "owner_launch_records",
+            "owner_model_capacity",
             "owner_finish_deletion",
             "checkout_on",
             "metacognitive_benchmark",
@@ -102,6 +103,31 @@ class Authorization(unittest.TestCase):
                 status, _ = self.call(action, token="fixture")
                 self.assertEqual(status, 403)
         self.rpc.assert_not_called()
+
+    def test_owner_capacity_reports_shared_budget_and_smallest_pack(self):
+        self.owner = True
+        fresh_attempt = time.time() - 25
+        self.ns["calls"] = [time.time() - 90000, fresh_attempt]
+        self.ns["effective_model_budget"] = Mock(
+            return_value={"remaining": 7, "limit": 20}
+        )
+        self.assertEqual(
+            self.call("owner_model_capacity"),
+            (200, {"remaining": 7, "limit": 20, "smallest_package": 25}),
+        )
+        self.assertEqual(self.ns["calls"], [fresh_attempt])
+        self.sb.assert_not_called()
+
+    def test_owner_capacity_failure_reports_unknown_capacity(self):
+        self.owner = True
+        self.ns["calls"] = []
+        self.ns["effective_model_budget"] = Mock(
+            side_effect=RuntimeError("unavailable")
+        )
+        self.assertEqual(
+            self.call("owner_model_capacity"),
+            (503, {"error": "Model capacity could not be verified."}),
+        )
 
     def test_privacy_requires_sign_in(self):
         for action in ("export_customer", "request_account_deletion"):
@@ -273,9 +299,18 @@ class Authorization(unittest.TestCase):
                     "https://fixture.invalid", code, "expired", {}, io.BytesIO()
                 )
                 self.sb.side_effect = error
-                self.assertEqual(self.call("export_customer", token="fixture")[0], 401)
+                status, data = self.call("export_customer", token="fixture")
+                self.assertEqual(status, 401)
+                self.assertEqual(data["code"], "customer_session_expired")
                 self.rpc.assert_not_called()
                 error.close()
+
+    def test_closing_account_returns_an_explicit_session_invalidation(self):
+        self.ns["persona_read"].return_value = [{"id": UID}]
+        status, data = self.call("export_customer", token="fixture")
+        self.assertEqual(status, 403)
+        self.assertEqual(data["code"], "customer_account_closing")
+        self.rpc.assert_not_called()
 
     def test_square_actions_require_customer_authentication(self):
         for action in ("live_square_status", "live_square_pay", "live_square_recover"):
