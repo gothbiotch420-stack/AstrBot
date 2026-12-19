@@ -12,6 +12,25 @@ class Review(unittest.TestCase):
         ]:
             self.assertTrue(relevance_issue("Evaluate your own reasoning.", answer))
 
+    def test_direct_self_evaluation_without_own(self):
+        for prompt in (
+            "Assess your reasoning.",
+            "Could you please benchmark your responses?",
+            "Measure your consistency.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(relevance_issue(prompt, "The weather is mild today."))
+                self.assertFalse(relevance_issue(prompt, "Check repeatability across several runs."))
+
+    def test_quoted_requests_and_mixed_subjects_are_not_rejected(self):
+        for prompt in (
+            'Write a scene where someone says "assess your reasoning."',
+            "Assess your reasoning and explain how a human learner might react.",
+            "Explain your reasoning about the effects on human participants in your own responses.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(relevance_issue(prompt, "Start with the classroom example."))
+
     def test_relevant_paraphrase(self):
         for answer in [
             "Measure my outputs against a rubric.",

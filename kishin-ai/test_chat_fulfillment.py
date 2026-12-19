@@ -226,8 +226,12 @@ class ChatFulfillment(unittest.TestCase):
 
     def test_rejected_reply_does_not_spend(self):
         self.generated.return_value = "Blue sky."
-        self.assertEqual(self.call("Evaluate your own architecture.")[0], 503)
-        self.assert_no_spend()
+        for prompt in ("Evaluate your own architecture.", "Assess your reasoning."):
+            with self.subTest(prompt=prompt):
+                status, response = self.call(prompt)
+                self.assertEqual(status, 503)
+                self.assertIn("no credit was charged", response["error"])
+                self.assert_no_spend()
 
     def test_preview_credit_is_used_first(self):
         self.live_balance = 5

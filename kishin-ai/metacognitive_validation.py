@@ -57,6 +57,14 @@ def equivalent_phrases(phrases):
 def subject_expected(prompt):
     """Only explicit self-evaluation requests; ambiguous requests remain unknown."""
     ai = re.search(r"\b(?:your own (?:architecture|behavior|behaviour|development|reasoning|responses)|your (?:developmental )?milestones|evaluate (?:yourself|your performance)|within your current architecture)\b", prompt, re.I)
+    if not ai:
+        ai = re.match(
+            r"\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?"
+            r"(?:evaluate|assess|measure|test|monitor|benchmark)\s+"
+            r"your\s+(?:reasoning|responses|outputs|accuracy|reliability|consistency|architecture|performance)\b",
+            prompt,
+            re.I,
+        )
     human = re.search(r"\b(?:human learner|human participants|human learning|user's learning)\b", prompt, re.I)
     if ai and human:return "mixed"
     if ai:return "ai"

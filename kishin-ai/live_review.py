@@ -7,7 +7,8 @@ from metacognitive_validation import review, subject_expected
 
 def relevance_issue(prompt, answer):
     explanation = bool(re.search(r"\bexplain your (?:own )?reasoning\b", prompt, re.I))
-    if subject_expected(prompt) != "ai" and not explanation:
+    expected = subject_expected(prompt)
+    if expected == "mixed" or (expected != "ai" and not explanation):
         return False
     # Only explicitly self-evaluative prompts; avoid global lexical relevance tests.
     if not explanation and not re.search(
@@ -31,7 +32,7 @@ def relevance_issue(prompt, answer):
         return False
     return not bool(
         re.search(
-            r"\b(?:evaluat\w*|assess\w*|measur\w*|test\w*|monitor\w*|benchmark\w*|rubric|score\w*|metric\w*|performance|reasoning|responses?|outputs?|architecture|accuracy|criteria|evidence|compare|review|feedback|model|reliability|contradiction\w*|conclusion\w*|judg\w*|improv\w*|correct\w*|mistake\w*|consisten\w*)\b",
+            r"\b(?:evaluat\w*|assess\w*|measur\w*|test\w*|monitor\w*|benchmark\w*|rubric|score\w*|metric\w*|performance|reasoning|responses?|outputs?|architecture|accuracy|criteria|evidence|compare|review|feedback|model|reliability|repeatab\w*|reproducib\w*|contradiction\w*|conclusion\w*|judg\w*|improv\w*|correct\w*|mistake\w*|consisten\w*)\b",
             answer,
             re.I,
         )
