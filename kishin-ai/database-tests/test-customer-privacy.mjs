@@ -115,8 +115,18 @@ test('deletion requires typed confirmation and submits a request only',async()=>
 });
 
 test('stale deletion responses never display another account confirmation',async()=>{
-  const f=fixture();let finish;f.reply=()=>new Promise(resolve=>{finish=()=>resolve({id:request});});
-  const task=f.privacy.requestDeletion();f.account={user:request,token:'other-session'};finish();
+  const f = fixture();
+  let finish;
+  const started = new Promise(resolve => {
+    f.reply = () => new Promise(reply => {
+      finish = () => reply({id: request, status: 'pending'});
+      resolve();
+    });
+  });
+  const task = f.privacy.requestDeletion();
+  await started;
+  f.account = {user: request, token: 'other-session'};
+  finish();
   await assert.rejects(task,/Session changed/);assert.equal(f.elements.status.textContent,'');
   assert.equal(f.elements.deletion.disabled,false);
 });
@@ -125,4 +135,18 @@ test('failed or malformed deletion confirmation does not claim success',async()=
   const f=fixture();f.reply=async()=>({id:'invalid'});
   await assert.rejects(f.privacy.requestDeletion(),/confirmation is unavailable/);
   assert.equal(f.elements.status.textContent,'');assert.equal(f.elements.deletion.disabled,false);
+});
+
+test('deletion waits for typed confirmation and rechecks the session before submitting', async () => {
+  const f = fixture();
+  let confirm;
+  f.privacy.confirmDeletion = () => new Promise(resolve => { confirm = resolve; });
+  const pending = f.privacy.requestDeletion();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.elements.deletion.disabled, true);
+  f.account = {user: request, token: 'different-account'};
+  confirm('DELETE MY ACCOUNT');
+  await assert.rejects(pending, /Session changed/);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.elements.deletion.disabled, false);
 });

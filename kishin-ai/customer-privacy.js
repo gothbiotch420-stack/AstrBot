@@ -44,7 +44,7 @@
       this.lock(true);
       this.elements.status.textContent = '';
       try {
-        if (this.confirmDeletion() !== 'DELETE MY ACCOUNT') return;
+        if (await this.confirmDeletion() !== 'DELETE MY ACCOUNT') return;
         if (this.getAccount().user !== account.user || this.getAccount().token !== account.token)
           throw Error('Session changed. Sign in and request deletion again.');
         const result = await this.api('request_account_deletion', {confirm: 'DELETE MY ACCOUNT'});
