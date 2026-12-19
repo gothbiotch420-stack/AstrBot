@@ -1,8 +1,10 @@
 """Offline regression tests; no network, customer data, or model calls."""
 import ast
+import json
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 from live_review import live_findings
 from metacognitive_validation import self_test, evidence_self_test
 
@@ -48,6 +50,35 @@ class ReviewRegression(unittest.TestCase):
     def test_live_valid(self):
         self.assertNotIn("irrelevant_self_evaluation", live_findings(
             "Evaluate your own architecture.", "Compare my responses against a fixed benchmark."))
+
+    def test_casual_follow_up_uses_four_complete_prior_turns(self):
+        function = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "conversational_reply"
+        )
+        completion = Mock(return_value=("silver pairs well with that palette.", "stop"))
+        context = {
+            "json": json,
+            "IDENTITY_RULES": "",
+            "style_examples": lambda _message: [],
+            "persona_read": lambda _query: [],
+            "experience_query": lambda _message: False,
+            "model_completion": completion,
+            "style_issues": lambda *_args: [],
+            "repeated_opening": lambda *_args: [],
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "<casual-reply>", "exec"), context)
+        turns = [
+            {"role": role, "content": f"{role} turn {turn}"}
+            for turn in range(6)
+            for role in ("user", "assistant")
+        ]
+        latest = {"role": "user", "content": "haha, would silver work with that look?"}
+        context["conversational_reply"]([*turns, latest])
+        self.assertEqual(completion.call_count, 1)
+        prompt, messages, _, _ = completion.call_args.args
+        self.assertIn("resolve references", prompt)
+        self.assertEqual(messages, [*turns[-8:], latest])
 
     def test_credit_order_source_contract(self):
         # Static ordering check only; not an integration test of billing.
