@@ -11,8 +11,19 @@ async function api(action,data={}){
       body:JSON.stringify({action,token,...data}),
       ...(changesCookie && typeof AbortSignal.timeout === 'function' ? {signal:AbortSignal.timeout(25000)} : {}),
     });
-    const result = await response.json();
-    if(!response.ok)throw Error(result.error||'Request failed');
+    let result;
+    try{
+      result = await response.json();
+    }catch(error){
+      if([502,503,504].includes(response.status)){
+        throw Error('KISHIN AI is temporarily unavailable. Please try again shortly.');
+      }
+      throw Error('KISHIN AI returned an unexpected response. Please try again.');
+    }
+    if(!response.ok)throw Error(result?.error||'Request failed');
+    if(!result || typeof result !== 'object'){
+      throw Error('KISHIN AI returned an unexpected response. Please try again.');
+    }
     return result;
   };
   // Serialize cookie changes where supported so a slow refresh cannot replace a newer sign-in.

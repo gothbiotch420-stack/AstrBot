@@ -185,3 +185,22 @@ test('authentication requests share one cross-tab lock while ordinary requests p
   await Promise.all([refresh, login]);
   assert.deepEqual(requests, ['state', 'restore_session', 'login']);
 });
+
+test('the API translates a gateway HTML error without exposing parser details', async () => {
+  const source = html.slice(html.indexOf('async function api('), html.indexOf('function run(fn)'));
+  const context = {
+    token: 'synthetic-token',
+    fetch: async () => ({
+      ok: false, status: 502,
+      json: () => { throw new SyntaxError('Unexpected token < followed by gateway HTML'); },
+    }),
+  };
+  runInNewContext(source, context);
+  await assert.rejects(context.api('chat'), {
+    message: 'KISHIN AI is temporarily unavailable. Please try again shortly.',
+  });
+  context.fetch = async () => ({
+    ok: false, status: 402, json: () => ({error: 'No credits remaining'}),
+  });
+  await assert.rejects(context.api('chat'), {message: 'No credits remaining'});
+});
