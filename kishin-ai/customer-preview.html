@@ -20,6 +20,7 @@ async function api(action,data={}){
     const signal = timeout && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
       ? AbortSignal.timeout(timeout)
       : undefined;
+    const unconfirmedChat = 'The reply could not be confirmed. Select Check saved reply or resend the same message in this tab.';
     let response, result;
     try{
       response = await fetch('/preview-api',{
@@ -30,8 +31,8 @@ async function api(action,data={}){
       });
       result = await response.json();
     }catch(error){
-      if(action === 'chat' && (signal?.aborted || !response)){
-        throw Error('The reply could not be confirmed. Keep this tab open and resend the same message to check for a saved reply.');
+      if(action === 'chat' && (signal?.aborted || !response || [502,503,504].includes(response.status))){
+        throw Error(unconfirmedChat);
       }
       if(!response)throw error;
       if([502,503,504].includes(response.status)){
@@ -40,6 +41,7 @@ async function api(action,data={}){
       throw Error('KISHIN AI returned an unexpected response. Please try again.');
     }
     if(!response.ok){
+      if(action === 'chat' && [502,504].includes(response.status))throw Error(unconfirmedChat);
       if(!changesCookie && requestToken && requestToken === token){
         const closing = response.status === 403 && result?.code === 'customer_account_closing';
         const expired = response.status === 401 && result?.code === 'customer_session_expired';
@@ -176,8 +178,12 @@ $('checkSavedReply').onclick=async()=>{
       $('msg').value = '';
     pendingChat = null;
     updateChatReceipt(null);
-    await refresh();
     showStatus('Saved conversation recovered. No new message was sent.');
+    try {
+      await refresh();
+    } catch (_) {
+      if(accountToken === token)showStatus('Saved conversation recovered. Account details could not refresh.');
+    }
   }catch(error){showStatus(error.message)}
   finally{finishCustomerAction()}
 };
@@ -237,6 +243,7 @@ $('form').onsubmit=async e=>{
   if(!message)return;
   busy=true;
   $('send').disabled=true;
+  const accountToken = token;
   try {
     let result;
     if(token){
@@ -260,7 +267,13 @@ $('form').onsubmit=async e=>{
     chatHistory=[...chatHistory,{role:'user',content:message},{role:'assistant',content:result.reply}].slice(-8);
     if($('msg').value.trim()===message)$('msg').value='';
     showStatus('');
-    if(token)await refresh();
+    if(accountToken && accountToken === token){
+      try {
+        await refresh();
+      } catch (_) {
+        if(accountToken === token)showStatus('Reply saved. Account details could not refresh.');
+      }
+    }
   }catch(error){showStatus(error.message)}finally{$('send').disabled=false;finishCustomerAction()}
 };
 async function paymentRefresh(){let d=await api('payment_state');$('paymentState').textContent=(d.configured?'PayPal credentials present':'PayPal credentials missing')+' · '+(d.square_configured?'Square credentials present':'Square credentials missing')+' · '+(d.enabled?'Checkout enabled':'Checkout disabled');$('paymentOrders').replaceChildren();for(const o of d.orders){let div=document.createElement('div');div.className='entry';div.textContent=(o.provider||'PayPal')+' · '+o.id+' · '+o.credits+' credits · '+o.status+(o.amount?' · USD '+o.amount+' (test)':'');$('paymentOrders').append(div)}}

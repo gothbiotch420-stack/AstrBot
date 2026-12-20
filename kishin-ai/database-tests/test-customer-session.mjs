@@ -225,7 +225,7 @@ test('the API translates a gateway HTML error without exposing parser details', 
     }),
   };
   runInNewContext(source, context);
-  await assert.rejects(context.api('chat'), {
+  await assert.rejects(context.api('state'), {
     message: 'KISHIN AI is temporarily unavailable. Please try again shortly.',
   });
   context.fetch = async () => ({
@@ -320,12 +320,39 @@ test('a chat timeout unlocks Send and retries the same draft with the original r
   assert.match(status, /resend the same message/);
   assert.equal(context.$('send').disabled, false);
   assert.equal(context.$('msg').value, 'fictional interrupted chat');
+  context.refresh = async () => { throw Error('Fixture account request interrupted'); };
   await context.$('form').onsubmit({preventDefault() {}});
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[0], sent[1]);
   assert.equal(uuids, 1);
   assert.equal(context.$('msg').value, '');
   assert.equal(context.pendingChat, null);
+  assert.equal(context.$('send').disabled, false);
+  assert.match(status, /Reply saved\. Account details could not refresh/);
+});
+
+test('ambiguous gateway replies offer saved-reply recovery while app capacity errors keep their details', async () => {
+  const {context} = fixture(null);
+  const apiSource = html.slice(html.indexOf('async function api('), html.indexOf('function run(fn)'));
+  runInNewContext(apiSource, context);
+  for (const status of [502, 503, 504]) {
+    context.fetch = async () => ({
+      ok: false,
+      status,
+      async json() { throw new Error('Fixture HTML gateway response'); },
+    });
+    await assert.rejects(context.api('chat'), /Check saved reply/);
+  }
+  for (const status of [502, 504]) {
+    context.fetch = async () => ({ok: false, status, json: async () => ({error: 'Fixture gateway error'})});
+    await assert.rejects(context.api('chat'), /Check saved reply/);
+  }
+  context.fetch = async () => ({
+    ok: false,
+    status: 503,
+    json: async () => ({error: 'AI capacity is temporarily full. No credits were charged.'}),
+  });
+  await assert.rejects(context.api('chat'), /No credits were charged/);
 });
 
 test('a reloaded customer can check a saved reply without resending or storing the message', async () => {
@@ -350,6 +377,7 @@ test('a reloaded customer can check a saved reply without resending or storing t
   assert.match(status, /No saved reply was found yet/);
   assert.equal(context.sessionStorage.getItem('kishin-chat-receipt'), receipt);
   saved = true;
+  context.refresh = async () => { throw Error('Fixture account request interrupted'); };
   await context.$('checkSavedReply').onclick();
   assert.deepEqual(calls, [
     ['recover_chat', {request_id: 'fixture-request'}],
@@ -360,6 +388,7 @@ test('a reloaded customer can check a saved reply without resending or storing t
   assert.equal(context.conversation, 'saved-conversation');
   assert.equal(context.sessionStorage.getItem('kishin-chat-receipt'), null);
   assert.equal(context.$('checkSavedReply').hidden, true);
+  assert.match(status, /Saved conversation recovered\. Account details could not refresh/);
 });
 
 test('switching customers discards the previous account’s saved-reply marker', async () => {

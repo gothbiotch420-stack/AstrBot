@@ -8,6 +8,7 @@ import re
 import time
 import unittest
 import urllib.error
+from math import ceil
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -43,6 +44,7 @@ class Authorization(unittest.TestCase):
             "SUPABASE_URL": "https://sfrdumrhbpnhmhkjzeia.supabase.co",
             "os": os,
             "json": json,
+            "ceil": ceil,
             "time": time,
             "RECOVERY_ATTEMPTS": [],
             "re": re,
@@ -59,7 +61,7 @@ class Authorization(unittest.TestCase):
             if isinstance(node, (ast.FunctionDef, ast.ClassDef))
             and node.name in {
                 "offline_reply", "explicit_memory_recall", "topic_words",
-                "ModelAllowanceExhausted", "model_capacity_notice",
+                "ModelAllowanceExhausted", "model_capacity_notice", "generate",
             }
         ]
         exec(

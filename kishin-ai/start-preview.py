@@ -1,4 +1,5 @@
 import os, re, json, time, hmac, base64, urllib.request, urllib.error
+from math import ceil
 import paypal_preview
 import wallet_preview
 import secrets
@@ -502,7 +503,11 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     now=time.time()
     calls[:]=[t for t in calls if now-t<86400]
     if not reserved:
-        if len(calls)>=MODEL_ATTEMPT_LIMIT or (calls and now-calls[-1]<4):raise RuntimeError("Private test usage limit reached")
+        if len(calls) >= MODEL_ATTEMPT_LIMIT:
+            raise ModelAllowanceExhausted("Free AI allowance exhausted.")
+        wait = ceil(4 - (now - calls[-1])) if calls else 0
+        if wait > 0:
+            raise ModelAllowanceExhausted("Please wait briefly before sending another message.", retry_after_seconds=wait)
         calls.append(now)
     if not special and contextual_experience_query(latest):
         return contextual_identity_reply(latest)
@@ -673,7 +678,10 @@ def model_capacity_notice(wait):
         The customer-visible error and retry interval.
     """
     message = "AI capacity is temporarily full. No credits were charged."
-    if 0 < wait < 60:
+    if 0 < wait <= 4:
+        unit = "second" if wait == 1 else "seconds"
+        message += f" Try again in about {wait} {unit}."
+    elif 4 < wait < 60:
         message += " Try again in about a minute."
     elif 60 <= wait < 3600:
         minutes = (wait + 59) // 60
@@ -1548,7 +1556,6 @@ class Preview(BaseHTTPRequestHandler):
                 if not isinstance(msg,str) or not 1<=len(msg.strip())<=1000:return self.js(400,{"error":"Invalid message"})
                 flags=moderation(uid,ident)
                 if flags["account"]:return self.js(403,{"error":"Account suspended by owner"})
-                if flags["global"] or flags["conversation"]:return self.js(503,{"error":"AI paused by owner"})
                 request_id = d.get("request_id")
                 if not uuid_ok(request_id):
                     return self.js(400, {"error": "Invalid request ID"})
@@ -1563,6 +1570,8 @@ class Preview(BaseHTTPRequestHandler):
                     if not isinstance(saved, dict) or not uuid_ok(saved.get("id")) or not isinstance(saved.get("reply"), str):
                         raise RuntimeError("Saved reply unavailable. Please try again later.")
                     return self.js(200, saved)
+                # An AI pause blocks new replies. A saved reply is chat history.
+                if flags["global"] or flags["conversation"]:return self.js(503,{"error":"AI paused by owner"})
                 preview_balance = credit_rpc("kishin_trial", {"p_user": uid})
                 live_rows = persona_read(
                     "kishin_live_credit_balances?user_id=eq." + uid + "&select=balance&limit=1"

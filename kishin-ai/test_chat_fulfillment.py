@@ -1,6 +1,7 @@
 """Exercise customer chat delivery with mocked provider and storage boundaries."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import test_customer_authorization as authorization
@@ -12,6 +13,7 @@ class ChatFulfillment(unittest.TestCase):
     def setUp(self):
         self.api = authorization.Authorization()
         self.api.setUp()
+        self.generate = self.api.ns["generate"]
         self.generated = Mock(return_value="here's a strange hypothetical for you.")
         self.api.ns.update(
             {
@@ -95,6 +97,29 @@ class ChatFulfillment(unittest.TestCase):
         self.assertEqual(self.call()[0], 409)
         self.generated.assert_not_called()
         self.assert_no_spend()
+
+    def test_ai_pause_allows_replaying_only_an_existing_reply(self):
+        for pause in ("global", "conversation"):
+            with self.subTest(pause=pause):
+                flags = dict.fromkeys(("account", "global", "conversation"), False)
+                flags[pause] = True
+                self.api.ns["moderation"].return_value = flags
+                self.saved_reply = {"id": UID, "reply": "Previously saved reply"}
+                self.assertEqual(self.call(id=UID), (200, self.saved_reply))
+                self.saved_reply = None
+                self.assertEqual(self.call(id=UID)[0], 503)
+        self.generated.assert_not_called()
+        self.api.ns["effective_model_budget"].assert_not_called()
+        self.assert_no_spend()
+
+    def test_account_suspension_blocks_replaying_a_saved_reply(self):
+        self.api.ns["moderation"].return_value = {
+            "account": True, "global": False, "conversation": False,
+        }
+        self.saved_reply = {"id": UID, "reply": "Previously saved reply"}
+        self.assertEqual(self.call(id=UID)[0], 403)
+        self.api.rpc.assert_not_called()
+        self.generated.assert_not_called()
 
     def test_exhausted_capacity_does_not_generate_or_spend(self):
         for wait, hint in (
@@ -203,6 +228,23 @@ class ChatFulfillment(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertIn("No credits were charged", result["error"])
         self.assertEqual(result["retry_after_seconds"], 0)
+        self.assert_no_spend()
+
+    def test_short_cooldown_reports_seconds_without_using_a_credit(self):
+        self.api.ns.update(
+            time=SimpleNamespace(time=lambda: 100.5),
+            calls=[100],
+            generate=self.generate,
+            model_completion=Mock(),
+        )
+        status, result = self.call()
+        self.assertEqual(status, 503)
+        self.assertIn("No credits were charged", result["error"])
+        self.assertIn("about 4 seconds", result["error"])
+        self.assertEqual(result["retry_after_seconds"], 4)
+        self.assertEqual(self.api.ns["calls"], [100])
+        self.api.ns["model_completion"].assert_not_called()
+        self.api.ns["effective_model_budget"].assert_called_once()
         self.assert_no_spend()
 
     def test_provider_rate_limit_reports_its_own_wait_without_spending(self):
