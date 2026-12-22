@@ -62,6 +62,7 @@ class Authorization(unittest.TestCase):
             and node.name in {
                 "offline_reply", "explicit_memory_recall", "topic_words",
                 "ModelAllowanceExhausted", "model_capacity_notice", "generate",
+                "send_customer_invitation",
             }
         ]
         exec(

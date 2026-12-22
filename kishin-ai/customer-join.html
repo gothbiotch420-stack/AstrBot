@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Create an account | KISHIN AI</title>
+  <style>
+    :root{color-scheme:dark}
+    body{background:#100d11;color:#e6e1e7;font:16px/1.6 system-ui,sans-serif;margin:0}
+    main{max-width:460px;margin:auto;padding:32px 20px}
+    a{color:#f5a5af}
+    label{display:block;margin:16px 0}
+    input:not([type=checkbox]){box-sizing:border-box;display:block;width:100%;padding:10px;font:inherit}
+    button{font:inherit;padding:8px 18px;margin-top:16px}
+  </style>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+</head>
+<body>
+  <main>
+    <a href="/">Back to KISHIN AI</a>
+    <h1>Create an account</h1>
+    <p>We’ll email a link to set your password.</p>
+    <noscript><p>Enable JavaScript to complete the signup verification.</p></noscript>
+    <form id="signup" method="post" action="/preview-api">
+      <label>Display name <input name="name" autocomplete="nickname" maxlength="60" required></label>
+      <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+      <label><input type="checkbox" name="adult" required> I am at least 18 years old.</label>
+      <label><input type="checkbox" name="policy" required> I accept the <a href="/policies#terms" target="_blank" rel="noopener">service terms</a> and have read the <a href="/policies#privacy" target="_blank" rel="noopener">privacy notice</a>.</label>
+      <div class="cf-turnstile" data-sitekey="{{TURNSTILE_SITE_KEY}}" data-action="public_signup"></div>
+      <button type="submit">Send setup link</button>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+  <script>
+    const form = document.getElementById('signup');
+    const status = document.getElementById('status');
+    const submit = form.querySelector('button');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if(submit.disabled)return;
+      const data = new FormData(form);
+      const token = data.get('cf-turnstile-response');
+      if(typeof token !== 'string' || !token || token.length > 2048){
+        status.textContent = 'Complete the signup verification first.';
+        return;
+      }
+      submit.disabled = true;
+      status.textContent = 'Requesting your setup link…';
+      try {
+        const response = await fetch('/preview-api',{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({
+            action:'public_signup',
+            name:data.get('name'),
+            email:data.get('email'),
+            adult:data.has('adult'),
+            policy_accepted:data.has('policy'),
+            turnstile_token:token,
+          }),
+        });
+        const result = await response.json();
+        if(!response.ok || result.ok !== true){
+          status.textContent = result.error || 'Signup is temporarily unavailable. Please try again.';
+          return;
+        }
+        form.hidden = true;
+        status.textContent = 'Check your inbox. If you already have an account, sign in or use Forgot password.';
+      } catch (_) {
+        status.textContent = 'Signup is temporarily unavailable. Please try again.';
+      } finally {
+        if(!form.hidden){
+          submit.disabled = false;
+          window.turnstile?.reset();
+        }
+      }
+    });
+  </script>
+</body>
+</html>

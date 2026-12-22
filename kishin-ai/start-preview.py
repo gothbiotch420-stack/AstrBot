@@ -80,6 +80,60 @@ def moderation(user=None,conversation=None):
 def moderate(scope,target,blocked):
     return credit_rpc("kishin_moderate",{"p_scope":scope,"p_target":target,"p_blocked":blocked})
 
+def public_signup_ready():
+    """Check whether new public accounts can join and buy credits.
+
+    Returns:
+        Whether public enrollment and live checkout are available.
+    """
+    if (
+        not READY
+        or os.getenv("KISHIN_PUBLIC_SIGNUP") != "yes"
+        or os.getenv("KISHIN_PUBLIC_POLICIES_APPROVED") != "yes"
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", os.getenv("KISHIN_SIGNUP_TURNSTILE_SITE_KEY", ""))
+        or not os.getenv("KISHIN_SIGNUP_TURNSTILE_SECRET")
+        or not os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or SUPABASE_URL != "https://sfrdumrhbpnhmhkjzeia.supabase.co"
+    ):
+        return False
+    from live_checkout_service import release_ready
+    from square_live_adapter import ready as square_ready
+
+    if not (release_ready() or square_ready()):
+        return False
+    try:
+        flags = moderation()
+        return flags["checkout"] is False and flags["global"] is False
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        return False
+
+def send_customer_invitation(email, name, *, redirect, public=False):
+    """Send the existing account setup link without enabling direct Auth signup.
+
+    Args:
+        email: The email address for the invitation.
+        name: The customer's display name.
+        redirect: The fixed callback query.
+        public: Whether the request came through public enrollment.
+    """
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not key or SUPABASE_URL != "https://sfrdumrhbpnhmhkjzeia.supabase.co":
+        raise RuntimeError("Auth configuration missing")
+    headers = {"apikey": key, "Content-Type": "application/json"}
+    if not key.startswith("sb_secret_"):
+        headers["Authorization"] = "Bearer " + key
+    data = {"display_name": name, "adult_attested": True}
+    if public:
+        data["public_policy_version"] = "2026-12-21-public-v1"
+    request = urllib.request.Request(
+        SUPABASE_URL + "/auth/v1/invite" + redirect,
+        data=json.dumps({"email": email, "data": data}).encode(),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        response.read(100000)
+
 def sandbox_customer(token):
     if not isinstance(token,str) or not 1<=len(token)<=8192:raise RuntimeError("Sign in to a confirmed test customer account in Profile first")
     u=sb("/auth/v1/user",token)
@@ -790,7 +844,12 @@ class Preview(BaseHTTPRequestHandler):
             )
         page_path=urlsplit(self.path).path
         if page_path=="/policies":return self.reply(200,(ROOT / "customer-policies.html").read_bytes())
-        if page_path not in ("/","/owner","/auth/callback"):return self.reply(404,b"Not found","text/plain")
+        if page_path not in ("/","/owner","/auth/callback","/join"):return self.reply(404,b"Not found","text/plain")
+        if page_path=="/join":
+            if not public_signup_ready():return self.reply(404,b"Public signup is closed.","text/plain")
+            site_key = os.environ["KISHIN_SIGNUP_TURNSTILE_SITE_KEY"]
+            page = (ROOT / "customer-join.html").read_text(encoding="utf-8")
+            return self.reply(200,page.replace("{{TURNSTILE_SITE_KEY}}",site_key).encode())
         if not READY:return self.reply(200,LOCKED)
         if page_path=="/owner" and not self.authorized():return self.reply(200,OWNER_LOGIN.encode())
         if page_path=="/auth/callback":return self.reply(200,(ROOT / "auth-callback.html").read_bytes())
@@ -800,6 +859,8 @@ class Preview(BaseHTTPRequestHandler):
             page=re.sub(r"<!-- OWNER_PANEL_START -->.*?<!-- OWNER_PANEL_END -->","",page,flags=re.S)
             page=re.sub(r"<!-- OWNER_WALLETS_START -->.*?<!-- OWNER_WALLETS_END -->","",page,flags=re.S)
             page=re.sub(r"<!-- OWNER_REGISTRATION_START -->.*?<!-- OWNER_REGISTRATION_END -->","",page,flags=re.S)
+            if public_signup_ready():
+                page=page.replace("<h2>customer sign in</h2>", '<h2>customer sign in</h2><p><a href="/join">Create an account</a></p>', 1)
         return self.reply(200,page.encode())
     def js(self,status,data):self.reply(status,json.dumps(data).encode(),"application/json",cookie=getattr(self,"customer_cookie",None))
     def refresh_cookie(self):
@@ -1360,14 +1421,16 @@ class Preview(BaseHTTPRequestHandler):
                 return self.js(200,finish_sandbox("paypal",order,order["capture"]))
             if a in ("pause","resume"):
                 return self.js(200,{"paused":moderate("global","all",a=="pause")})
-            if a in ("register","recover"):
+            if a in ("register","recover","public_signup"):
                 # Approved testers are invited server-side, with public Auth signup disabled.
                 if a == "register" and not self.authorized():
                     return self.js(403, {"error": "Owner sign-in is required for private registration. Reload /owner, sign in again, then retry the invitation."})
+                if a == "public_signup" and not public_signup_ready():
+                    return self.js(503, {"error": "Public signup is closed."})
                 email=d.get("email","")
                 if not isinstance(email,str) or not 3<=len(email.strip())<=254 or "@" not in email:return self.js(400,{"error":"Enter a valid email address"})
                 redirect="?redirect_to=https%3A%2F%2Fkishin-ai.onrender.com%2Fauth%2Fcallback"
-                if a == "register":
+                if a in ("register", "public_signup"):
                     name = d.get("name", "")
                     if (
                         not isinstance(name, str)
@@ -1375,26 +1438,46 @@ class Preview(BaseHTTPRequestHandler):
                         or d.get("adult") is not True
                     ):
                         return self.js(400, {
-                            "error": "Enter a name and confirm the tester is at least 18."
+                            "error": "Enter a name and confirm the account holder is at least 18."
                         })
-                    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-                    if not key or SUPABASE_URL != "https://sfrdumrhbpnhmhkjzeia.supabase.co":
-                        raise RuntimeError("Auth configuration missing")
-                    headers = {"apikey": key, "Content-Type": "application/json"}
-                    if not key.startswith("sb_secret_"):
-                        headers["Authorization"] = "Bearer " + key
-                    body = {
-                        "email": email.strip(),
-                        "data": {"display_name": name.strip(), "adult_attested": True},
-                    }
-                    request = urllib.request.Request(
-                        SUPABASE_URL + "/auth/v1/invite" + redirect,
-                        data=json.dumps(body).encode(),
-                        headers=headers,
-                        method="POST",
-                    )
-                    with urllib.request.urlopen(request, timeout=15) as response:
-                        response.read(100000)
+                    public = a == "public_signup"
+                    if public:
+                        token = d.get("turnstile_token")
+                        if d.get("policy_accepted") is not True:
+                            return self.js(400, {"error": "Review and accept the customer policies."})
+                        if not isinstance(token, str) or not 1 <= len(token) <= 2048:
+                            return self.js(400, {"error": "Complete the signup verification."})
+                        verification = urllib.request.Request(
+                            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                            data=json.dumps({
+                                "secret": os.environ["KISHIN_SIGNUP_TURNSTILE_SECRET"],
+                                "response": token,
+                            }).encode(),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        try:
+                            with urllib.request.urlopen(verification, timeout=5) as response:
+                                verdict = json.loads(response.read(16000))
+                        except (OSError, ValueError):
+                            return self.js(503, {"error": "Signup verification is temporarily unavailable. Please try again."})
+                        if (
+                            not isinstance(verdict, dict)
+                            or verdict.get("success") is not True
+                            or verdict.get("hostname") != "kishin-ai.onrender.com"
+                            or verdict.get("action") != "public_signup"
+                        ):
+                            return self.js(400, {"error": "Signup verification expired or failed. Please try again."})
+                        if not public_signup_ready():
+                            return self.js(503, {"error": "Public signup is closed."})
+                    try:
+                        send_customer_invitation(email.strip(), name.strip(), redirect=redirect, public=public)
+                    except urllib.error.HTTPError as error:
+                        if not public or error.code not in (400, 422):
+                            raise
+                        details = json.loads(error.read(16000))
+                        if not isinstance(details, dict) or details.get("error_code") not in ("email_exists", "user_already_exists"):
+                            raise
                 else:
                     now=time.time()
                     RECOVERY_ATTEMPTS[:]=[t for t in RECOVERY_ATTEMPTS if now-t<60]

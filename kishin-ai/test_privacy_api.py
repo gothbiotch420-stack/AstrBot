@@ -75,6 +75,102 @@ class PrivacyAPI(unittest.TestCase):
         self.rpc.assert_called_once_with("kishin_export_customer", {"p_user": USER})
         self.assertEqual(data["account"]["id"], USER)
 
+    def test_public_signup_requires_an_open_checkout_and_current_approvals(self):
+        ready = self.globals["public_signup_ready"]
+        env = {
+            "KISHIN_PUBLIC_SIGNUP": "yes",
+            "KISHIN_PUBLIC_POLICIES_APPROVED": "yes",
+            "KISHIN_SIGNUP_TURNSTILE_SITE_KEY": "fixture-site",
+            "KISHIN_SIGNUP_TURNSTILE_SECRET": "fixture-secret",
+            "SUPABASE_SERVICE_ROLE_KEY": "fixture-service",
+        }
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.dict(self.globals, {
+                "READY": True,
+                "SUPABASE_URL": "https://sfrdumrhbpnhmhkjzeia.supabase.co",
+            }),
+            patch("live_checkout_service.release_ready", return_value=False),
+            patch("square_live_adapter.ready", return_value=False) as square,
+        ):
+            self.assertFalse(ready())
+            self.rpc.assert_not_called()
+            square.return_value = True
+            self.rpc.return_value = {"checkout": True, "global": False}
+            self.assertFalse(ready())
+            self.rpc.return_value = {"checkout": False, "global": False}
+            self.assertTrue(ready())
+            os.environ.pop("KISHIN_PUBLIC_POLICIES_APPROVED")
+            self.assertFalse(ready())
+
+    def test_public_signup_checks_turnstile_and_rechecks_checkout_before_inviting(self):
+        body = {
+            "action": "public_signup", "email": "fixture@example.invalid",
+            "name": "Tester", "adult": True, "policy_accepted": True,
+            "turnstile_token": "fixture-token",
+        }
+        verdict = {"success": True, "hostname": "kishin-ai.onrender.com", "action": "public_signup"}
+        gate = Mock()
+        invite = Mock()
+        with (
+            patch.dict(self.globals, {"public_signup_ready": gate, "send_customer_invitation": invite}),
+            patch.dict(os.environ, {"KISHIN_SIGNUP_TURNSTILE_SECRET": "fixture-secret"}),
+            patch("urllib.request.urlopen") as verify,
+        ):
+            for flags, result, status in (
+                ([False], verdict, 503),
+                ([True], {**verdict, "hostname": "fixture.invalid"}, 400),
+                ([True], {**verdict, "action": "other"}, 400),
+                ([True, False], verdict, 503),
+            ):
+                gate.side_effect = flags
+                verify.return_value = io.BytesIO(json.dumps(result).encode())
+                self.assertEqual(self.call(body)[0][0], status)
+                invite.assert_not_called()
+            gate.side_effect = None
+            gate.return_value = True
+            verify.side_effect = OSError("Verification service unavailable")
+            self.assertEqual(
+                self.call(body)[0],
+                (503, {"error": "Signup verification is temporarily unavailable. Please try again."}),
+            )
+            invite.assert_not_called()
+            verify.side_effect = None
+            gate.side_effect = [True, True]
+            verify.return_value = io.BytesIO(json.dumps(verdict).encode())
+            self.assertEqual(self.call(body)[0], (200, {"ok": True}))
+            self.assertEqual(verify.call_args.args[0].full_url, "https://challenges.cloudflare.com/turnstile/v0/siteverify")
+            invite.assert_called_once_with(
+                "fixture@example.invalid", "Tester",
+                redirect="?redirect_to=https%3A%2F%2Fkishin-ai.onrender.com%2Fauth%2Fcallback",
+                public=True,
+            )
+
+    def test_public_signup_page_and_link_follow_the_same_gate(self):
+        request = object.__new__(self.handler)
+        request.reply = Mock()
+        gate = Mock(return_value=False)
+        with (
+            patch.dict(self.globals, {"READY": True, "public_signup_ready": gate}),
+            patch.dict(os.environ, {"KISHIN_SIGNUP_TURNSTILE_SITE_KEY": "fixture-site"}),
+        ):
+            request.path = "/join"
+            request.do_GET()
+            self.assertEqual(request.reply.call_args.args[0], 404)
+            request.path = "/"
+            request.do_GET()
+            self.assertNotIn(b'href="/join"', request.reply.call_args.args[1])
+            gate.return_value = True
+            request.do_GET()
+            self.assertIn(b'href="/join"', request.reply.call_args.args[1])
+            request.path = "/join"
+            request.do_GET()
+            status, page = request.reply.call_args.args
+            self.assertEqual(status, 200)
+            self.assertIn(b'data-sitekey="fixture-site"', page)
+            self.assertIn(b'<form id="signup" method="post" action="/preview-api">', page)
+            self.assertNotIn(b"{{TURNSTILE_SITE_KEY}}", page)
+
     def test_deletion_request_cannot_target_a_browser_supplied_identity(self):
         self.rpc.return_value = {"id": OTHER, "status": "pending"}
         (status, _), _ = self.call(
