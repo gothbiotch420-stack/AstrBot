@@ -19,7 +19,7 @@ function fixture() {
   const f = {context, values, storage, elements, calls, cash, apple, payments, sdkLoads: 0, settled: 0};
   const api = async (action, data) => {
     calls.push({action, data});
-    if (action === 'live_square_status') return {enabled: true, application_id: 'sq0idp-fixture', location_id: 'LOCATION123'};
+    if (action === 'live_square_status') return {enabled: true, application_id: 'sq0idp-fixture', location_id: 'LOCATION123', ...f.pilot};
     if (action === 'live_square_pay') {
       if (f.failPayment) throw Error('connection dropped');
       return {order: data.request_id, live_balance: 25};
@@ -46,6 +46,22 @@ test('policy acknowledgment is checked before loading or tokenizing', async () =
   await assert.rejects(f.wallet.load(), /policy/);
   assert.equal(f.calls.length, 0);
   assert.equal(f.sdkLoads, 0);
+});
+
+test('the private pilot uses one assigned request across browser preparations', async () => {
+  const f = fixture();
+  f.pilot = {pilot_order_id: randomUUID(), pilot_credits: 25};
+  f.context.credits = 75;
+  await assert.rejects(f.wallet.load(), /25-credit package/);
+  assert.equal(f.sdkLoads, 0);
+  f.context.credits = 25;
+  await f.wallet.load();
+  assert.equal(f.wallet.pending().request_id, f.pilot.pilot_order_id);
+  await f.wallet.cancel();
+  await f.wallet.load();
+  assert.equal(f.wallet.pending().request_id, f.pilot.pilot_order_id);
+  await f.elements.apple.onclick();
+  assert.equal(f.calls.find(call => call.action === 'live_square_pay').data.request_id, f.pilot.pilot_order_id);
 });
 
 test('Apple Pay tokenizes before buyer verification and payment request', async () => {

@@ -20,6 +20,14 @@ ENV = {
     "SQUARE_LIVE_WEBHOOK_URL": "https://kishin-ai.onrender.com/webhooks/square",
     "SQUARE_LIVE_WEBHOOK_SIGNATURE_KEY": "synthetic-fixture-key",
 }
+PILOT_ENV = {
+    **ENV,
+    "SQUARE_LIVE_APPLICATION_ID": "sq0idp-fixture",
+    "SQUARE_LIVE_ACCESS_TOKEN": "synthetic-fixture-token",
+    "KISHIN_SQUARE_PILOT": "yes",
+    "KISHIN_SQUARE_PILOT_USER_ID": UID,
+    "KISHIN_SQUARE_PILOT_ORDER_ID": REF,
+}
 
 
 class SquareFlow(unittest.TestCase):
@@ -140,6 +148,29 @@ class SquareFlow(unittest.TestCase):
             self.pay()
         self.rpc.assert_not_called()
         self.request.assert_not_called()
+
+    def test_pilot_has_one_attempt_and_rejects_other_orders_and_packages(self):
+        self.ready.return_value = False
+        self.request.side_effect = lambda path, method="GET", body=None, **_: (
+            self.transport(path, method, body)
+        )
+        with patch.dict(os.environ, PILOT_ENV, clear=True):
+            with self.assertRaises(RuntimeError):
+                self.pay(uid=OTHER)
+            for change in ({"request_id": OTHER}, {"credits": 75}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    self.pay(**change)
+            self.rpc.assert_not_called()
+            self.request.assert_not_called()
+            self.assertEqual(self.pay()["live_balance"], 25)
+            self.assertEqual(self.pay()["live_balance"], 25)
+        charges = [
+            c
+            for c in self.request.call_args_list
+            if c.args[:2] == ("/v2/payments", "POST")
+        ]
+        self.assertEqual(len(charges), 1)
+        self.assertEqual(charges[0].kwargs, {"pilot_user_id": UID})
 
     def test_owned_reservation_precedes_payment_and_settlement(self):
         self.assertEqual(self.pay()["live_balance"], 25)
@@ -492,6 +523,33 @@ class SquareFlow(unittest.TestCase):
 
 
 class SquareTransport(unittest.TestCase):
+    def test_transport_enforces_pilot_identity_order_and_amount(self):
+        body = {
+            "idempotency_key": REF,
+            "reference_id": REF,
+            "location_id": ENV["SQUARE_LIVE_LOCATION_ID"],
+            "amount_money": {"amount": 499, "currency": "USD"},
+        }
+        with (
+            patch.dict(os.environ, PILOT_ENV, clear=True),
+            patch.object(provider.urllib.request, "urlopen") as network,
+        ):
+            self.assertFalse(provider.ready())
+            for user, data in (
+                (OTHER, body),
+                (UID, {**body, "reference_id": OTHER}),
+                (UID, {**body, "idempotency_key": OTHER}),
+                (UID, {**body, "amount_money": {"amount": 999, "currency": "USD"}}),
+            ):
+                with self.assertRaises(RuntimeError):
+                    provider.request("/v2/payments", "POST", data, pilot_user_id=user)
+            network.assert_not_called()
+            network.return_value.__enter__.return_value.read.return_value = (
+                b'{"payment":{"id":"fixture"}}'
+            )
+            provider.request("/v2/payments", "POST", body, pilot_user_id=UID)
+            network.assert_called_once()
+
     def test_sandbox_credentials_do_not_enable_production(self):
         with patch.dict(
             os.environ,

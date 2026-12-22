@@ -53,6 +53,9 @@
         throw Error('Account changed. Reload payment methods.');
       if (!this.config.enabled || Number(this.getPackage()) !== context.credits)
         throw Error('Package or availability changed. Reload payment methods.');
+      if (this.config.pilot_order_id && (this.config.pilot_credits !== context.credits ||
+          (context.request_id && context.request_id !== this.config.pilot_order_id)))
+        throw Error('Select the 25-credit package for this private checkout test.');
       if (requireConsent && !this.hasConsent()) throw Error('Review the package and final-sale policy first.');
       if (context.request_id && this.pending(context.user)?.phase === 'submitted')
         throw Error('Check the existing payment first.');
@@ -89,7 +92,8 @@
         if (!this.config.application_id || this.config.application_id.startsWith('sandbox-') || !this.config.location_id)
           throw Error('Payment methods are unavailable.');
         const previous = this.pending(context.user);
-        context.request_id = previous?.phase === 'prepared' && previous.credits === credits ? previous.request_id : this.uuid();
+        context.request_id = this.config.pilot_order_id ||
+          (previous?.phase === 'prepared' && previous.credits === credits ? previous.request_id : this.uuid());
         this.storage.setItem(this.key(context.user), JSON.stringify({...context, phase: 'prepared'}));
         const sdk = await this.loadSDK();
         this.guard(context);

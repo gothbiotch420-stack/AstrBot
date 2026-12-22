@@ -1487,9 +1487,23 @@ class Preview(BaseHTTPRequestHandler):
             enabled=bool(profiles[0]["memory_enabled"])
             if a in ("live_square_status","live_square_pay","live_square_recover"):
                 from square_checkout_service import pay as square_pay,recover as square_recover
-                from square_live_adapter import ready as square_ready
-                enabled_square=square_ready() and not moderation(uid)["checkout"] and not moderation(uid)["account"]
-                if a=="live_square_status":return self.js(200,{"enabled":enabled_square,**({"application_id":os.getenv("SQUARE_LIVE_APPLICATION_ID",""),"location_id":os.getenv("SQUARE_LIVE_LOCATION_ID","")} if enabled_square else {})})
+                from square_live_adapter import PILOT_CREDITS, pilot_order, ready as square_ready
+                commercial = square_ready()
+                pilot = None if commercial else pilot_order(uid)
+                enabled_square = False
+                if commercial or pilot:
+                    restrictions = moderation(uid)
+                    enabled_square = not (restrictions["checkout"] or restrictions["account"])
+                if a == "live_square_status":
+                    config = {"enabled": enabled_square}
+                    if enabled_square:
+                        config.update(
+                            application_id=os.getenv("SQUARE_LIVE_APPLICATION_ID", ""),
+                            location_id=os.getenv("SQUARE_LIVE_LOCATION_ID", ""),
+                        )
+                        if pilot:
+                            config.update(pilot_order_id=pilot, pilot_credits=PILOT_CREDITS)
+                    return self.js(200, config)
                 if a=="live_square_pay" and not enabled_square:return self.js(503,{"error":"Square live checkout is not available"})
                 request_id=d.get("request_id")
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid order request"})

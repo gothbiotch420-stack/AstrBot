@@ -117,8 +117,12 @@ def pay(
         ValueError: Invalid or mismatched order, source, or policy.
         RuntimeError: Sales are paused or payment is not verified.
     """
-    if not provider.ready():
+    commercial = provider.ready()
+    pilot = None if commercial else provider.pilot_order(uid)
+    if not commercial and pilot is None:
         raise RuntimeError("Square live checkout is unavailable")
+    if pilot is not None and (request_id != pilot or credits != provider.PILOT_CREDITS):
+        raise ValueError("Use the assigned Square pilot order and 25-credit package")
     UUID(uid)
     UUID(request_id)
     if type(credits) is not int or credits not in PACKAGES:
@@ -202,6 +206,7 @@ def pay(
                 "autocomplete": True,
                 "amount_money": {"amount": PACKAGES[credits], "currency": "USD"},
             },
+            **({"pilot_user_id": uid} if pilot is not None else {}),
         )
         payment = created.get("payment")
         ident = payment.get("id") if isinstance(payment, dict) else None

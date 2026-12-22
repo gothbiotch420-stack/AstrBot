@@ -397,6 +397,42 @@ class Authorization(unittest.TestCase):
             )
         self.rpc.assert_not_called()
 
+    def test_square_pilot_status_uses_authenticated_account_and_moderation(self):
+        import square_live_adapter
+
+        restrictions = {"checkout": False, "account": False}
+        self.ns["uuid_ok"] = lambda value: value in (UID, OTHER)
+        self.ns["moderation"] = Mock(return_value=restrictions)
+        with (
+            patch.object(square_live_adapter, "ready", return_value=False),
+            patch.object(
+                square_live_adapter,
+                "pilot_order",
+                side_effect=lambda user: OTHER if user == UID else None,
+            ),
+        ):
+            status, config = self.call(
+                "live_square_status", token="fixture", user_id=OTHER
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(config["pilot_order_id"], OTHER)
+            self.assertEqual(config["pilot_credits"], 25)
+            restrictions["checkout"] = True
+            self.assertEqual(
+                self.call("live_square_status", token="fixture"),
+                (200, {"enabled": False}),
+            )
+            self.sb.side_effect = lambda path, *args: (
+                {"id": OTHER, "email_confirmed_at": "fixture"}
+                if path == "/auth/v1/user"
+                else [{"memory_enabled": False}]
+            )
+            self.assertEqual(
+                self.call("live_square_status", token="fixture", user_id=UID),
+                (200, {"enabled": False}),
+            )
+        self.rpc.assert_not_called()
+
     def test_paused_square_creation_never_reaches_ledger(self):
         import square_live_adapter
 
