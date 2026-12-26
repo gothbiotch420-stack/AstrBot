@@ -1570,7 +1570,7 @@ class Preview(BaseHTTPRequestHandler):
             enabled=bool(profiles[0]["memory_enabled"])
             if a in ("live_square_status","live_square_pay","live_square_recover"):
                 from square_checkout_service import pay as square_pay,recover as square_recover
-                from square_live_adapter import PILOT_CREDITS, pilot_order, ready as square_ready
+                from square_live_adapter import PILOT_CREDITS, approved_methods, pilot_order, ready as square_ready
                 commercial = square_ready()
                 pilot = None if commercial else pilot_order(uid)
                 enabled_square = False
@@ -1583,6 +1583,7 @@ class Preview(BaseHTTPRequestHandler):
                         config.update(
                             application_id=os.getenv("SQUARE_LIVE_APPLICATION_ID", ""),
                             location_id=os.getenv("SQUARE_LIVE_LOCATION_ID", ""),
+                            wallet_methods=approved_methods() if commercial else [os.getenv("KISHIN_SQUARE_PILOT_METHOD")],
                         )
                         if pilot:
                             config.update(pilot_order_id=pilot, pilot_credits=PILOT_CREDITS)
@@ -1591,7 +1592,7 @@ class Preview(BaseHTTPRequestHandler):
                 request_id=d.get("request_id")
                 if not uuid_ok(request_id):return self.js(400,{"error":"Invalid order request"})
                 if a=="live_square_pay":
-                    return self.js(200,square_pay(uid,request_id,d.get("credits"),d.get("source"),credit_rpc,d.get("policy_version"),d.get("final_sale_ack"),d.get("verification_token")))
+                    return self.js(200,square_pay(uid,request_id,d.get("credits"),d.get("source"),credit_rpc,d.get("policy_version"),d.get("final_sale_ack"),d.get("verification_token"),d.get("wallet_method")))
                 rows=persona_read("kishin_live_checkout_orders?id=eq."+request_id+"&user_id=eq."+uid+"&provider=eq.square&select=*&limit=1")
                 if not rows:return self.js(404,{"error":"Order not found"})
                 return self.js(200,square_recover(uid,request_id,rows[0],credit_rpc))

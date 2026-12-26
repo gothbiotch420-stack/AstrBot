@@ -97,6 +97,7 @@ def pay(
     policy_version,
     policy_ack,
     verification_token=None,
+    wallet_method=None,
 ):
     """Reserve an owned intent before a gated, idempotent Square payment.
 
@@ -109,6 +110,7 @@ def pay(
         policy_version: Version explicitly acknowledged by the buyer.
         policy_ack: Explicit boolean acceptance supplied by the customer.
         verification_token: Optional buyer verification token from Square.
+        wallet_method: Customer-selected wallet, subject to independent approval.
 
     Returns:
         Local order ID and the settled live balance.
@@ -123,6 +125,17 @@ def pay(
         raise RuntimeError("Square live checkout is unavailable")
     if pilot is not None and (request_id != pilot or credits != provider.PILOT_CREDITS):
         raise ValueError("Use the assigned Square pilot order and 25-credit package")
+    allowed = (
+        provider.approved_methods()
+        if commercial
+        else [os.getenv("KISHIN_SQUARE_PILOT_METHOD")]
+    )
+    if (
+        not isinstance(wallet_method, str)
+        or wallet_method not in provider.WALLET_APPROVALS
+        or wallet_method not in allowed
+    ):
+        raise RuntimeError("Square wallet is unavailable")
     UUID(uid)
     UUID(request_id)
     if type(credits) is not int or credits not in PACKAGES:
@@ -206,6 +219,7 @@ def pay(
                 "autocomplete": True,
                 "amount_money": {"amount": PACKAGES[credits], "currency": "USD"},
             },
+            wallet_method=wallet_method,
             **({"pilot_user_id": uid} if pilot is not None else {}),
         )
         payment = created.get("payment")

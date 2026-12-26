@@ -481,6 +481,7 @@ class Authorization(unittest.TestCase):
                 square_live_adapter.os.environ,
                 {
                     "SQUARE_LIVE_APPLICATION_ID": "sq0idp-fixture",
+                    "KISHIN_APPLE_PAY_APPROVED": "yes",
                     "SQUARE_LIVE_LOCATION_ID": "LOCATION123",
                     "SQUARE_LIVE_ACCESS_TOKEN": "fixture-private-token",
                 },
@@ -495,6 +496,7 @@ class Authorization(unittest.TestCase):
                     "enabled": True,
                     "application_id": "sq0idp-fixture",
                     "location_id": "LOCATION123",
+                    "wallet_methods": ["apple_pay"],
                 },
             )
             self.assertNotIn("fixture-private-token", json.dumps(data))

@@ -19,7 +19,7 @@ function fixture() {
   const f = {context, values, storage, elements, calls, cash, apple, payments, sdkLoads: 0, settled: 0};
   const api = async (action, data) => {
     calls.push({action, data});
-    if (action === 'live_square_status') return {enabled: true, application_id: 'sq0idp-fixture', location_id: 'LOCATION123', ...f.pilot};
+    if (action === 'live_square_status') return {enabled: true, application_id: 'sq0idp-fixture', location_id: 'LOCATION123', wallet_methods: f.methods || ['cash_app', 'apple_pay'], ...f.pilot};
     if (action === 'live_square_pay') {
       if (f.failPayment) throw Error('connection dropped');
       return {order: data.request_id, live_balance: 25};
@@ -28,7 +28,7 @@ function fixture() {
     throw Error('Unexpected API action');
   };
   f.wallet = new SquareWallet({api, storage, elements, getAccount: () => context.account, getPackage: () => context.credits,
-    hasConsent: () => context.consent, uuid: randomUUID, origin: 'https://kishin-ai.onrender.com',
+    hasConsent: () => context.consent, uuid: randomUUID, origin: 'https://kishin-ai.onrender.com', returnOrder: () => f.returnOrder,
     onSettled: async () => {f.settled++;}, loadSDK: async () => {f.sdkLoads++; return {payments: () => payments};}});
   return f;
 }
@@ -222,6 +222,80 @@ test('repeated wallet callbacks cannot start a second payment', async () => {
   await callback({detail: {tokenResult: {status: 'OK', token: 'fixture-token'}}});
   assert.equal(f.calls.filter(call => call.action === 'live_square_pay').length, 1);
   assert.equal(f.settled, 1);
+});
+
+test('only individually enabled wallets initialize and revoked wallet callbacks cannot pay', async () => {
+  const f = fixture(); f.methods = ['cash_app'];
+  await f.wallet.load();
+  assert.equal(f.wallet.apple, null);
+  assert.equal(f.elements.apple.hidden, true);
+  const callback = f.cash.listener;
+  await f.wallet.update({enabled: true, wallet_methods: ['apple_pay']});
+  await callback({detail: {tokenResult: {status: 'OK', token: 'fixture-token'}}});
+  assert.equal(f.calls.filter(call => call.action === 'live_square_pay').length, 0);
+  const onlyApple = fixture(); onlyApple.methods = ['apple_pay'];
+  await onlyApple.wallet.load();
+  assert.equal(onlyApple.wallet.cash, null);
+  assert.equal(onlyApple.elements.cash.hidden, true);
+  await onlyApple.elements.apple.onclick();
+  assert.equal(onlyApple.calls.find(call => call.action === 'live_square_pay').data.wallet_method, 'apple_pay');
+});
+
+test('mobile return restores the exact prepared package and processes a callback during attach once', async () => {
+  const f = fixture();
+  f.context.credits = 75;
+  await f.wallet.load();
+  const pending = f.wallet.pending();
+  const redirect = f.calls.find(call => call.action === 'cash-init').options.redirectURL;
+  assert.equal(new URL(redirect).searchParams.get('square_return'), pending.request_id);
+  await f.wallet.reset();
+  f.returnOrder = pending.request_id;
+  f.context.credits = 25;
+  assert.equal(f.wallet.presentPending(), true);
+  assert.equal(f.elements.package.value, '75');
+  assert.equal(f.elements.package.disabled, true);
+  await assert.rejects(f.wallet.load(), /prepared package/);
+  f.context.credits = Number(f.elements.package.value);
+  f.context.consent = false;
+  await assert.rejects(f.wallet.load(), /policy/);
+  f.context.consent = true;
+  f.cash.attach = async () => {
+    const event = {detail: {tokenResult: {status: 'OK', token: 'mobile-fixture-token'}}};
+    await f.cash.listener(event);
+    await f.cash.listener(event);
+  };
+  await f.wallet.load();
+  const payments = f.calls.filter(call => call.action === 'live_square_pay');
+  assert.equal(payments.length, 1);
+  assert.equal(payments[0].data.request_id, pending.request_id);
+  assert.equal(payments[0].data.credits, 75);
+  assert.equal(f.wallet.pending(), null);
+  assert.equal(f.settled, 1);
+  assert(![...f.values.values()].join('').includes('mobile-fixture-token'));
+});
+
+test('a mobile return without the matching account and request cannot start a new payment', async () => {
+  const f = fixture(); await f.wallet.load();
+  f.returnOrder = f.wallet.pending().request_id;
+  f.context.account = {token: 'other-session', user: 'customer-b'};
+  await assert.rejects(f.wallet.load(), /original checkout tab and account/);
+  assert.equal(f.wallet.pending(), null);
+  f.returnOrder = randomUUID();
+  f.context.account = {token: 'fixture-session', user: 'customer-a'};
+  await assert.rejects(f.wallet.load(), /original checkout tab and account/);
+  assert(!f.calls.some(call => call.action === 'live_square_pay'));
+});
+
+test('account changes during a queued mobile return do not submit the token', async () => {
+  const f = fixture(); await f.wallet.load();
+  f.returnOrder = f.wallet.pending().request_id;
+  f.cash.attach = async () => {
+    await f.cash.listener({detail: {tokenResult: {status: 'OK', token: 'stale-mobile-token'}}});
+    f.context.account = {token: 'other-session', user: 'customer-b'};
+  };
+  await assert.rejects(f.wallet.load(), /Account changed/);
+  assert(!f.calls.some(call => call.action === 'live_square_pay'));
+  assert.equal(f.wallet.pending('customer-a').phase, 'prepared');
 });
 
 test('customer page inline JavaScript compiles', async () => {

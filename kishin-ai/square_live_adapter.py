@@ -11,6 +11,19 @@ from live_checkout import PACKAGES
 BASE = "https://connect.squareup.com"
 API_VERSION = "2026-11-18"
 PILOT_CREDITS = 25
+WALLET_APPROVALS = {
+    "apple_pay": "KISHIN_APPLE_PAY_APPROVED",
+    "cash_app": "KISHIN_CASH_APP_PAY_APPROVED",
+}
+
+
+def approved_methods():
+    """Return only individually approved customer wallet selections.
+
+    Returns:
+        List of wallet identifiers with affirmative approval flags.
+    """
+    return [method for method, flag in WALLET_APPROVALS.items() if os.getenv(flag) == "yes"]
 
 
 def ready():
@@ -28,6 +41,7 @@ def ready():
             )
         )
         and configured()
+        and bool(approved_methods())
     )
 
 
@@ -61,6 +75,7 @@ def pilot_order(uid):
         or os.getenv("KISHIN_SQUARE_PILOT") != "yes"
         or os.getenv("KISHIN_LIVE_CHECKOUT") == "yes"
         or not configured()
+        or os.getenv("KISHIN_SQUARE_PILOT_METHOD") not in WALLET_APPROVALS
     ):
         return None
     order = os.getenv("KISHIN_SQUARE_PILOT_ORDER_ID", "")
@@ -70,7 +85,7 @@ def pilot_order(uid):
         return None
 
 
-def request(path, method="GET", body=None, *, pilot_user_id=None):
+def request(path, method="GET", body=None, *, pilot_user_id=None, wallet_method=None):
     """Use only the production payment and location endpoints needed by checkout.
 
     Args:
@@ -78,6 +93,7 @@ def request(path, method="GET", body=None, *, pilot_user_id=None):
         method: GET for reconciliation or POST to create a payment.
         body: Server-assembled payment body, never a browser receipt.
         pilot_user_id: Verified customer ID for the private pilot only.
+        wallet_method: Selected wallet, required for new payment requests.
 
     Returns:
         Parsed Square response.
@@ -94,10 +110,14 @@ def request(path, method="GET", body=None, *, pilot_user_id=None):
         raise ValueError("Unsupported Square endpoint")
     if not os.getenv("SQUARE_LIVE_ACCESS_TOKEN"):
         raise RuntimeError("Square production credentials missing")
-    if charge and not ready():
+    commercial = charge and ready()
+    if commercial and wallet_method not in approved_methods():
+        raise RuntimeError("Square wallet is unavailable")
+    if charge and not commercial:
         order = pilot_order(pilot_user_id)
         if (
             not order
+            or wallet_method != os.getenv("KISHIN_SQUARE_PILOT_METHOD")
             or not isinstance(body, dict)
             or body.get("idempotency_key") != order
             or body.get("reference_id") != order

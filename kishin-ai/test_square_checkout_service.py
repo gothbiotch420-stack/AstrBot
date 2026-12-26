@@ -15,6 +15,8 @@ UID = "11111111-1111-4111-8111-111111111111"
 REF = "22222222-2222-4222-8222-222222222222"
 OTHER = "33333333-3333-4333-8333-333333333333"
 ENV = {
+    "KISHIN_APPLE_PAY_APPROVED": "yes",
+    "KISHIN_CASH_APP_PAY_APPROVED": "yes",
     "SQUARE_LIVE_MERCHANT_ID": "MERCHANT123",
     "SQUARE_LIVE_LOCATION_ID": "LOCATION123",
     "SQUARE_LIVE_WEBHOOK_URL": "https://kishin-ai.onrender.com/webhooks/square",
@@ -25,6 +27,7 @@ PILOT_ENV = {
     "SQUARE_LIVE_APPLICATION_ID": "sq0idp-fixture",
     "SQUARE_LIVE_ACCESS_TOKEN": "synthetic-fixture-token",
     "KISHIN_SQUARE_PILOT": "yes",
+    "KISHIN_SQUARE_PILOT_METHOD": "cash_app",
     "KISHIN_SQUARE_PILOT_USER_ID": UID,
     "KISHIN_SQUARE_PILOT_ORDER_ID": REF,
 }
@@ -101,7 +104,7 @@ class SquareFlow(unittest.TestCase):
             return {"refund_reconciled": True, "live_balance": 0}
         raise AssertionError("Unexpected ledger call")
 
-    def transport(self, path, method="GET", body=None):
+    def transport(self, path, method="GET", body=None, **_):
         self.operations.append(method + " " + path)
         if path == "/v2/locations/LOCATION123":
             return {"location": self.location.copy()}
@@ -119,6 +122,7 @@ class SquareFlow(unittest.TestCase):
             "request_id": REF,
             "credits": 25,
             "source": "cnon:synthetic-fixture",
+            "wallet_method": "cash_app",
             "rpc": self.rpc,
             "policy_version": svc.POLICY,
             "policy_ack": True,
@@ -149,6 +153,15 @@ class SquareFlow(unittest.TestCase):
         self.rpc.assert_not_called()
         self.request.assert_not_called()
 
+    def test_unapproved_wallet_never_reserves_or_charges(self):
+        with patch.dict(os.environ, {"KISHIN_CASH_APP_PAY_APPROVED": "no"}):
+            for method in ("cash_app", "paypal", None, {}):
+                with self.subTest(method=method), self.assertRaises(RuntimeError):
+                    self.pay(wallet_method=method)
+            self.rpc.assert_not_called()
+            self.request.assert_not_called()
+            self.assertEqual(self.pay(wallet_method="apple_pay")["live_balance"], 25)
+
     def test_pilot_has_one_attempt_and_rejects_other_orders_and_packages(self):
         self.ready.return_value = False
         self.request.side_effect = lambda path, method="GET", body=None, **_: (
@@ -157,6 +170,8 @@ class SquareFlow(unittest.TestCase):
         with patch.dict(os.environ, PILOT_ENV, clear=True):
             with self.assertRaises(RuntimeError):
                 self.pay(uid=OTHER)
+            with self.assertRaises(RuntimeError):
+                self.pay(wallet_method="apple_pay")
             for change in ({"request_id": OTHER}, {"credits": 75}):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     self.pay(**change)
@@ -170,7 +185,7 @@ class SquareFlow(unittest.TestCase):
             if c.args[:2] == ("/v2/payments", "POST")
         ]
         self.assertEqual(len(charges), 1)
-        self.assertEqual(charges[0].kwargs, {"pilot_user_id": UID})
+        self.assertEqual(charges[0].kwargs, {"pilot_user_id": UID, "wallet_method": "cash_app"})
 
     def test_owned_reservation_precedes_payment_and_settlement(self):
         self.assertEqual(self.pay()["live_balance"], 25)
@@ -206,7 +221,7 @@ class SquareFlow(unittest.TestCase):
         self.assertNotIn("fixture-verification-token", str(self.rpc.call_args_list))
 
     def test_uncertain_first_attempt_cannot_submit_a_second_payment(self):
-        def timeout(path, method="GET", body=None):
+        def timeout(path, method="GET", body=None, **_):
             if method == "POST":
                 self.operations.append("POST " + path)
                 raise TimeoutError("Synthetic interrupted provider response")
@@ -542,13 +557,28 @@ class SquareTransport(unittest.TestCase):
                 (UID, {**body, "amount_money": {"amount": 999, "currency": "USD"}}),
             ):
                 with self.assertRaises(RuntimeError):
-                    provider.request("/v2/payments", "POST", data, pilot_user_id=user)
+                    provider.request("/v2/payments", "POST", data, pilot_user_id=user, wallet_method="cash_app")
             network.assert_not_called()
             network.return_value.__enter__.return_value.read.return_value = (
                 b'{"payment":{"id":"fixture"}}'
             )
-            provider.request("/v2/payments", "POST", body, pilot_user_id=UID)
+            provider.request("/v2/payments", "POST", body, pilot_user_id=UID, wallet_method="cash_app")
             network.assert_called_once()
+
+    def test_commercial_requires_an_individually_approved_wallet(self):
+        settings = {**PILOT_ENV, **{key: "yes" for key in (
+            "KISHIN_LIVE_CHECKOUT", "KISHIN_SQUARE_APPROVED", "KISHIN_CAPACITY_APPROVED",
+            "KISHIN_REFUND_POLICY_APPROVED", "KISHIN_LIVE_FULFILLMENT_APPROVED",
+            "KISHIN_LIVE_WEBHOOK_RECONCILIATION_APPROVED")},
+            "KISHIN_APPLE_PAY_APPROVED": "no", "KISHIN_CASH_APP_PAY_APPROVED": "no"}
+        with patch.dict(os.environ, settings, clear=True), patch.object(provider.urllib.request, "urlopen") as network:
+            self.assertFalse(provider.ready())
+            os.environ["KISHIN_APPLE_PAY_APPROVED"] = "yes"
+            self.assertTrue(provider.ready())
+            self.assertEqual(provider.approved_methods(), ["apple_pay"])
+            with self.assertRaises(RuntimeError):
+                provider.request("/v2/payments", "POST", {}, wallet_method="cash_app")
+            network.assert_not_called()
 
     def test_sandbox_credentials_do_not_enable_production(self):
         with patch.dict(

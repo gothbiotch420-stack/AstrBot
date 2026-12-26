@@ -223,7 +223,7 @@ $('login').onclick=run(async()=>{
   customerSessionChannel?.postMessage('changed');
   await changeCustomerSession(session);
   await refresh();
-  tab(livePayPalCheckout?.pending()?'creditsPanel':'chatPanel');
+  tab(livePayPalCheckout?.pending() || liveSquareWallet?.presentPending() ? 'creditsPanel' : 'chatPanel');
 });
 $('logout').onclick=run(async()=>{
   try {
@@ -289,7 +289,7 @@ const walletPrices={25:'4.99',75:'9.99',200:'19.99',500:'39.99'};
 let chosenCredits=25,walletLoading=false,walletReady=false,walletAccount=null,walletCfg=null,cashWallet=null,appleWallet=null,ppButtons=[],paymentBusy=false;
 const scriptLoads=new Map();
 function loadScript(url){if(!scriptLoads.has(url))scriptLoads.set(url,new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;s.onload=resolve;s.onerror=()=>{scriptLoads.delete(url);s.remove();reject(Error('Wallet SDK failed to load'))};document.head.append(s)}));return scriptLoads.get(url)}
-if(location.pathname!=='/owner' && $('liveSquareMethods') && window.KishinSquareWallet){liveSquareWallet=new window.KishinSquareWallet({api,storage:sessionStorage,getAccount:()=>({token,user}),getPackage:()=>Number($('livePackage').value),hasConsent:()=>$('finalSaleConsent').checked,uuid:()=>crypto.randomUUID(),origin:location.origin,onSettled:refresh,loadSDK:async()=>{await loadScript('https://web.squarecdn.com/v1/square.js');return window.Square},elements:{root:$('liveSquareMethods'),load:$('loadLiveSquare'),recover:$('recoverLiveSquare'),cancel:$('cancelLiveSquare'),apple:$('liveSquareApple'),cash:$('liveSquareCash'),package:$('livePackage'),status:$('liveSquareStatus')}});$('livePackage').addEventListener('change',()=>{if(!liveSquareWallet.busy)liveSquareWallet.cancel().catch(e=>showStatus(e.message))})}
+if(location.pathname!=='/owner' && $('liveSquareMethods') && window.KishinSquareWallet){liveSquareWallet=new window.KishinSquareWallet({api,storage:sessionStorage,getAccount:()=>({token,user}),getPackage:()=>Number($('livePackage').value),hasConsent:()=>$('finalSaleConsent').checked,uuid:()=>crypto.randomUUID(),origin:location.origin,returnOrder:()=>new URLSearchParams(location.search).get('square_return'),clearReturn:()=>{if(new URLSearchParams(location.search).has('square_return'))window.history.replaceState({},'',location.pathname)},onSettled:async()=>{liveSquareWallet.clearReturn();await refresh()},loadSDK:async()=>{await loadScript('https://web.squarecdn.com/v1/square.js');return window.Square},elements:{root:$('liveSquareMethods'),load:$('loadLiveSquare'),recover:$('recoverLiveSquare'),cancel:$('cancelLiveSquare'),apple:$('liveSquareApple'),cash:$('liveSquareCash'),package:$('livePackage'),status:$('liveSquareStatus')}});$('livePackage').addEventListener('change',()=>{if(!liveSquareWallet.busy)liveSquareWallet.cancel().catch(e=>showStatus(e.message))})}
 function walletLock(v){paymentBusy=v;document.querySelectorAll('[data-package]').forEach(b=>b.disabled=v||walletLoading)}
 function walletTell(s){if($('walletStatus'))$('walletStatus').textContent=s}
 async function clearWallets(){for(const b of ppButtons){try{await b.close()}catch(e){}}ppButtons=[];if(cashWallet){try{await cashWallet.destroy()}catch(e){}cashWallet=null}appleWallet=null;for(const id of ['paypalWallet','venmoWallet','cashWallet'])if($(id))$(id).replaceChildren();if($('appleWallet')){$('appleWallet').disabled=true;$('appleWallet').onclick=null}walletReady=false}
@@ -615,7 +615,8 @@ async function restoreCustomer(initial=false) {
       if(livePayPalCheckout?.pending()){
         tab('creditsPanel');
         $('liveStatus').textContent = 'If you approved the payment, select Complete approved payment.';
-      }else tab('chatPanel');
+      }else if(liveSquareWallet?.presentPending())tab('creditsPanel');
+      else tab('chatPanel');
     }
   }catch(error){showStatus(error.message)}
   finally{

@@ -36,9 +36,23 @@
       this.elements.recover.disabled = this.busy;
       this.elements.cancel.hidden = pending?.phase !== 'prepared';
       this.elements.cancel.disabled = this.busy;
-      this.elements.apple.disabled = this.busy || !this.apple || !this.config.enabled || pending?.phase === 'submitted';
-      this.elements.cash.inert = this.busy || !this.config.enabled || pending?.phase === 'submitted';
-      this.elements.package.disabled = this.busy || pending?.phase === 'submitted' || !!this.storage.getItem('kishinPayPalPending:' + account.user) || !!this.storage.getItem('kishinLiveRequest');
+      this.elements.apple.hidden = !(this.config.wallet_methods || []).includes('apple_pay');
+      this.elements.cash.hidden = !(this.config.wallet_methods || []).includes('cash_app');
+      this.elements.apple.disabled = this.elements.apple.hidden || this.busy || !this.apple || !this.config.enabled || pending?.phase === 'submitted';
+      this.elements.cash.inert = this.elements.cash.hidden || this.busy || !this.config.enabled || pending?.phase === 'submitted';
+      this.elements.package.disabled = this.busy || !!pending || !!this.storage.getItem('kishinPayPalPending:' + account.user) || !!this.storage.getItem('kishinLiveRequest');
+    }
+    presentPending() {
+      const pending = this.pending();
+      if (!pending) return false;
+      this.elements.package.value = String(pending.credits);
+      this.message(pending.phase === 'submitted'
+        ? 'Check your existing payment before starting another purchase.'
+        : this.config.enabled
+          ? 'Review the policy again and load payment methods to continue your prepared payment.'
+          : 'Your prepared payment is saved. Checkout is currently unavailable.');
+      this.render();
+      return true;
     }
     async update(config) {
       const account = this.getAccount();
@@ -82,14 +96,24 @@
       if (!prices[credits]) throw Error('Choose a valid package.');
       if (!this.hasConsent()) throw Error('Review the package and final-sale policy first.');
       if (this.pending()?.phase === 'submitted') throw Error('Check the existing payment before starting another.');
-      await this.reset();
-      const context = {user: account.user, credits, epoch: this.epoch};
+      const prepared = this.pending(account.user);
+      const returnOrder = this.returnOrder?.();
+      if (returnOrder && (prepared?.phase !== 'prepared' || prepared.request_id !== returnOrder))
+        throw Error('Return to the original checkout tab and account to continue this Cash App payment.');
+      if (prepared && prepared.credits !== credits)
+        throw Error('Resume the prepared package or cancel it before choosing another.');
       this.busy = true;
       this.render();
+      let callbackDuringLoad = null;
+      let loading = true;
+      let context;
       try {
+        await this.reset();
+        context = {user: account.user, credits, epoch: this.epoch};
         this.config = await this.api('live_square_status');
         this.guard(context);
-        if (!this.config.application_id || this.config.application_id.startsWith('sandbox-') || !this.config.location_id)
+        if (!this.config.application_id || this.config.application_id.startsWith('sandbox-') || !this.config.location_id ||
+            !(this.config.wallet_methods || []).some(method => ['apple_pay', 'cash_app'].includes(method)))
           throw Error('Payment methods are unavailable.');
         const previous = this.pending(context.user);
         context.request_id = this.config.pilot_order_id ||
@@ -102,13 +126,21 @@
         const request = () => this.payments.paymentRequest({countryCode: 'US', currencyCode: 'USD', requestBillingContact: true,
           total: {amount: prices[credits], label: 'KISHIN AI message credits'}});
         const notes = [];
-        try {
-          this.cash = await this.payments.cashAppPay(request(), {redirectURL: this.origin + '/?square_return=1', referenceId: context.request_id});
+        if (this.config.wallet_methods.includes('cash_app')) try {
+          this.cash = await this.payments.cashAppPay(request(), {redirectURL: this.origin + '/?square_return=' + context.request_id, referenceId: context.request_id});
           this.guard(context);
-          this.cash.addEventListener('ontokenization', event => this.submit(event.detail.tokenResult, context, 'cash_app').catch(error => this.message(error.message)));
+          this.cash.addEventListener('ontokenization', event => {
+            // Mobile redirect authorization can arrive during SDK initialization/attach.
+            // Hold only the first result in memory until the current load is complete.
+            if (loading) {
+              if (!callbackDuringLoad) callbackDuringLoad = event.detail;
+              return;
+            }
+            return this.submit(event.detail?.tokenResult, context, 'cash_app').catch(error => this.message(error.message));
+          });
           await this.cash.attach('#' + this.elements.cash.id);
         } catch (_) { notes.push('Cash App Pay is unavailable on this device.'); }
-        try {
+        if (this.config.wallet_methods.includes('apple_pay')) try {
           this.apple = await this.payments.applePay(request());
           this.guard(context);
           this.elements.apple.onclick = async () => {
@@ -127,11 +159,15 @@
         } catch (_) { notes.push('Apple Pay is unavailable on this device.'); }
         this.guard(context);
         this.message(notes.join(' ') || 'Choose your payment method.');
-      } finally { this.busy = false; this.render(); }
+      } finally { loading = false; this.busy = false; this.render(); }
+      if (callbackDuringLoad) {
+        await this.submit(callbackDuringLoad.tokenResult, context, 'cash_app');
+      }
     }
     async submit(result, context, method) {
       if (this.posting || (this.busy && this.activeMethod !== method)) return;
       this.guard(context);
+      if (!(this.config.wallet_methods || []).includes(method)) throw Error('This payment method is unavailable.');
       if (this.pending(context.user)?.phase === 'submitted') throw Error('Check the existing payment first.');
       if (result?.status !== 'OK' || typeof result.token !== 'string' || !result.token || result.token.length > 4096)
         throw Error('Wallet authorization was not completed. No payment was submitted.');
@@ -147,11 +183,12 @@
           if (typeof verification?.token !== 'string' || !verification.token || verification.token.length > 4096) throw Error('Buyer verification was not completed.');
         }
         this.guard(context);
+        if (!(this.config.wallet_methods || []).includes(method)) throw Error('This payment method is unavailable.');
         this.storage.setItem(this.key(context.user), JSON.stringify({user: context.user, credits: context.credits,
           request_id: context.request_id, phase: 'submitted'}));
         submitted = true;
         const response = await this.api('live_square_pay', {request_id: context.request_id, credits: context.credits,
-          source: result.token, verification_token: verification?.token, final_sale_ack: true, policy_version: '2026-12-11-final-sale'});
+          source: result.token, wallet_method: method, verification_token: verification?.token, final_sale_ack: true, policy_version: '2026-12-11-final-sale'});
         if (response.order !== context.request_id || !Number.isInteger(response.live_balance) || response.live_balance < 0) throw Error('Payment verification is pending.');
         this.storage.removeItem(this.key(context.user));
         if (this.getAccount().user === context.user && context.epoch === this.epoch) {
@@ -181,6 +218,7 @@
           this.storage.removeItem(this.key(account.user));
           if (this.getAccount().user === account.user) {
             await this.reset();
+            this.clearReturn?.();
             this.message('Payment was ' + response.payment_status + '. No credits were purchased. You can try again when checkout is available.');
           }
           return;
@@ -199,6 +237,7 @@
       const user = this.getAccount().user;
       await this.reset();
       this.storage.removeItem(this.key(user));
+      this.clearReturn?.();
       this.message('Payment preparation cancelled. No payment was submitted.');
       this.render();
     }

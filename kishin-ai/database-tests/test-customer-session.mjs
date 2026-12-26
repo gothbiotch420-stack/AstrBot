@@ -70,6 +70,15 @@ test('a restored different customer starts with a clean view before loading acco
   assert.deepEqual(tabs, ['chatPanel']);
 });
 
+test('a restored customer with a prepared Square payment opens credits', async () => {
+  const {context, tabs} = fixture({token: 'fresh-token', user: 'old-user'});
+  let present = 0;
+  context.liveSquareWallet = {async update() {}, presentPending() { present++; return true; }};
+  await context.restoreCustomer(true);
+  assert.equal(present, 1);
+  assert.deepEqual(tabs, ['creditsPanel']);
+});
+
 test('refreshing the same customer preserves an interrupted chat retry and draft', async () => {
   const {context, tabs, refreshed} = fixture({token: 'fresh-token', user: 'old-user'});
   const pending = context.pendingChat;
