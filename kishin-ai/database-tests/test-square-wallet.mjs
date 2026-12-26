@@ -21,6 +21,7 @@ function fixture() {
     calls.push({action, data});
     if (action === 'live_square_status') return {enabled: true, application_id: 'sq0idp-fixture', location_id: 'LOCATION123', wallet_methods: f.methods || ['cash_app', 'apple_pay'], ...f.pilot};
     if (action === 'live_square_pay') {
+      if (f.full) return {order: data.request_id, capacity_full: true};
       if (f.failPayment) throw Error('connection dropped');
       return {order: data.request_id, live_balance: 25};
     }
@@ -302,4 +303,12 @@ test('customer page inline JavaScript compiles', async () => {
   const html = await readFile(new URL('../customer-preview.html', import.meta.url), 'utf8');
   for (const script of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) new Script(script[1]);
   assert(html.includes('src="/square-wallet.js"'));
+});
+
+test('capacity refusal clears only the rejected purchase without reporting settlement', async () => {
+  const f = fixture(); await f.wallet.load(); f.full = true;
+  await f.cash.listener({detail: {tokenResult: {status: 'OK', token: 'fixture-token'}}});
+  assert.ok(!f.wallet.pending());
+  assert.match(f.elements.status.textContent, /No charge/);
+  assert.equal(f.settled, 0);
 });

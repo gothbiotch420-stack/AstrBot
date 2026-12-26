@@ -83,7 +83,7 @@ class SquareFlow(unittest.TestCase):
 
     def ledger(self, name, args):
         self.operations.append(name)
-        if name == "kishin_square_reserve_order":
+        if name == "kishin_square_limited_order":
             return self.row.copy()
         if name == "kishin_square_claim_creation":
             if self.row.get("provider_create_started_at"):
@@ -146,6 +146,14 @@ class SquareFlow(unittest.TestCase):
         ).decode()
         return body, signature
 
+    def test_capacity_rejection_precedes_provider(self):
+        result = self.pay(rpc=lambda *_: {"capacity_full": True})
+        self.assertEqual(result, {"order": REF, "capacity_full": True})
+        for credits in (75, 200, 500):
+            with self.assertRaisesRegex(ValueError, "Invalid package"):
+                self.pay(credits=credits)
+        self.request.assert_not_called()
+
     def test_closed_gate_never_reserves_or_charges(self):
         self.ready.return_value = False
         with self.assertRaises(RuntimeError):
@@ -192,7 +200,7 @@ class SquareFlow(unittest.TestCase):
         self.assertEqual(
             self.operations,
             [
-                "kishin_square_reserve_order",
+                "kishin_square_limited_order",
                 "GET /v2/locations/LOCATION123",
                 "kishin_square_claim_creation",
                 "POST /v2/payments",

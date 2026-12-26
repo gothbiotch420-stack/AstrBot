@@ -16,7 +16,7 @@ ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "")
 MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 # Keep this synchronized with the database allowance before changing capacity.
-MODEL_ATTEMPT_LIMIT = 20
+MODEL_ATTEMPT_LIMIT = 120
 CHECKS = {"test_password_min_20": len(PASSWORD) >= 20, "account_id_format": bool(re.fullmatch(r"[a-fA-F0-9]{32}", ACCOUNT)), "api_token_present": bool(TOKEN.strip()), "free_plan_confirmed": os.environ.get("KISHIN_FREE_PLAN_CONFIRMED") == "yes"}
 READY = all(CHECKS.values())
 print("KISHIN AI startup checks: " + json.dumps(CHECKS), flush=True)

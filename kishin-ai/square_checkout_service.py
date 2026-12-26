@@ -138,7 +138,7 @@ def pay(
         raise RuntimeError("Square wallet is unavailable")
     UUID(uid)
     UUID(request_id)
-    if type(credits) is not int or credits not in PACKAGES:
+    if type(credits) is not int or credits != 25:
         raise ValueError("Invalid package")
     if policy_ack is not True or policy_version != POLICY:
         raise ValueError("Current final-sale acknowledgment required")
@@ -156,7 +156,7 @@ def pay(
     merchant = os.environ["SQUARE_LIVE_MERCHANT_ID"]
     location_id = os.environ["SQUARE_LIVE_LOCATION_ID"]
     row = rpc(
-        "kishin_square_reserve_order",
+        "kishin_square_limited_order",
         {
             "p_user": uid,
             "p_request": request_id,
@@ -166,6 +166,8 @@ def pay(
             "p_merchant": merchant,
         },
     )
+    if isinstance(row, dict) and row.get("capacity_full") is True:
+        return {"order": request_id, "capacity_full": True}
     if (
         not isinstance(row, dict)
         or row.get("id") != request_id

@@ -189,6 +189,14 @@
         submitted = true;
         const response = await this.api('live_square_pay', {request_id: context.request_id, credits: context.credits,
           source: result.token, wallet_method: method, verification_token: verification?.token, final_sale_ack: true, policy_version: '2026-12-11-final-sale'});
+        if (response.order === context.request_id && response.capacity_full === true) {
+          this.storage.removeItem(this.key(context.user));
+          if (this.getAccount().user === context.user && context.epoch === this.epoch) {
+            await this.reset();
+            this.message('Credit sales are temporarily paused. No charge was made. Please try again later.');
+          }
+          return;
+        }
         if (response.order !== context.request_id || !Number.isInteger(response.live_balance) || response.live_balance < 0) throw Error('Payment verification is pending.');
         this.storage.removeItem(this.key(context.user));
         if (this.getAccount().user === context.user && context.epoch === this.epoch) {
