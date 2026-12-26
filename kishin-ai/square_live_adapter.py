@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 from uuid import UUID
 
@@ -136,8 +137,33 @@ def request(path, method="GET", body=None, *, pilot_user_id=None, wallet_method=
         },
         method=method,
     )
-    with urllib.request.urlopen(req, timeout=25) as res:
-        result = json.loads(res.read(1000000))
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            result = json.loads(res.read(1000000))
+    except urllib.error.HTTPError as exc:
+        # Never log URLs, provider response bodies, identifiers or tokens.
+        print("Square API", method, path.split("/")[2], exc.code, flush=True)
+        raise
     if not isinstance(result, dict) or result.get("errors"):
         raise RuntimeError("Square payment request was not verified")
     return result
+
+
+def check_location():
+    """Report production location readiness without initiating a transaction."""
+    if not configured():
+        return "unconfigured"
+    ident = os.environ["SQUARE_LIVE_LOCATION_ID"]
+    try:
+        location = request("/v2/locations/" + ident).get("location")
+        if not isinstance(location, dict) or location.get("id") != ident:
+            return "location mismatch"
+        if location.get("merchant_id") != os.environ["SQUARE_LIVE_MERCHANT_ID"]:
+            return "merchant mismatch"
+        if location.get("status") != "ACTIVE" or location.get("currency") != "USD":
+            return "inactive or incompatible currency"
+        if "CREDIT_CARD_PROCESSING" not in (location.get("capabilities") or []):
+            return "processing capability missing"
+        return "active USD merchant matched"
+    except Exception as exc:
+        return "unavailable: " + type(exc).__name__

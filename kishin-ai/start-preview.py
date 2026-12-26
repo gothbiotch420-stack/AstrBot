@@ -1777,4 +1777,8 @@ class Preview(BaseHTTPRequestHandler):
         except Exception:return self.js(503,{"error":"AI connection failed. No paid fallback."})
 
 if __name__=="__main__":
+    from threading import Thread
+    from square_live_adapter import check_location
+
+    Thread(target=lambda: print("Square location check:", check_location(), flush=True), daemon=True).start()
     HTTPServer(("0.0.0.0",int(os.environ.get("PORT","10000"))),Preview).serve_forever()
