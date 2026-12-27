@@ -436,6 +436,34 @@ class SquareFlow(unittest.TestCase):
         self.rpc.assert_not_called()
         self.assertTrue(all(not op.startswith("POST ") for op in self.operations))
 
+    def test_signed_console_examples_have_no_financial_effect(self):
+        for kind, event, payment in (
+            ("payment.created", "13b867cf-db3d-4b1c-90b6-2f32a9d78124", "KkAkhdMsgzn59SM8A89WgKwekxLZY"),
+            ("payment.updated", "6a8f5f28-54a1-4eb0-a98a-3111513fd4fc", "hYy9pRFVxpDsO1FB05SunFWUe9JZY"),
+        ):
+            body, signature = self.notification(
+                type=kind, merchant_id="6SSW7HV8K2ST5", event_id=event,
+                data={"type": "payment", "id": payment},
+            )
+            lookup = Mock()
+            with self.assertRaises(PermissionError):
+                svc.reconcile(body, "wrong", lookup, self.rpc)
+            self.assertEqual(svc.reconcile(body, signature, lookup, self.rpc),
+                             {"status": "sample_received"})
+            lookup.assert_not_called()
+        self.request.assert_not_called()
+        self.rpc.assert_not_called()
+
+    def test_partial_sample_match_cannot_suppress_provider_retries(self):
+        self.request.side_effect = ConnectionError()
+        body, signature = self.notification(
+            type="payment.updated", merchant_id="6SSW7HV8K2ST5", event_id=OTHER,
+            data={"type": "payment", "id": "hYy9pRFVxpDsO1FB05SunFWUe9JZY"},
+        )
+        with self.assertRaises(ConnectionError):
+            svc.reconcile(body, signature, Mock(), self.rpc)
+        self.rpc.assert_not_called()
+
     def test_bad_signature_has_no_provider_or_ledger_effect(self):
         body, _ = self.notification()
         lookup = Mock()

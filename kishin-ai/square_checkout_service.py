@@ -294,6 +294,20 @@ def reconcile(raw_body, signature, lookup, rpc):
     ident = data.get("id") if isinstance(data, dict) else None
     if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", ident):
         raise ValueError("Invalid Square notification identifier")
+    # Square Developer Console sends static examples, not retrievable payments.
+    # https://developer.squareup.com/reference/square/payments-api/webhooks/payment.updated
+    # Verify the signature above even for these exact sample identities.
+    samples = {
+        "payment.created": ("13b867cf-db3d-4b1c-90b6-2f32a9d78124", "KkAkhdMsgzn59SM8A89WgKwekxLZY"),
+        "payment.updated": ("6a8f5f28-54a1-4eb0-a98a-3111513fd4fc", "hYy9pRFVxpDsO1FB05SunFWUe9JZY"),
+    }
+    if (
+        event.get("merchant_id") == "6SSW7HV8K2ST5"
+        and data.get("type") == "payment"
+        and samples.get(event["type"]) == (event.get("event_id"), ident)
+    ):
+        print("Square signed example received:", event["type"], flush=True)
+        return {"status": "sample_received"}
     refund, refund_id = None, None
     if refund_event:
         refund_id = ident
