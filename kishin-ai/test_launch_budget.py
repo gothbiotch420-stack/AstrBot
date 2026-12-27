@@ -106,3 +106,23 @@ class BudgetBoundary(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaidReservation(unittest.TestCase):
+    def test_paid_reservation_and_reset(self):
+        from paid_capacity import paid_customer
+
+        reserve = Mock(return_value=False)
+        network = Mock()
+        complete = build_completion(reserve, network)
+        scope = paid_customer.set("fixture-user")
+        try:
+            with self.assertRaises(RuntimeError):
+                complete("s", [], 10, 0.2)
+            reserve.assert_called_once_with("kishin_reserve_paid_attempt", {"p_user": "fixture-user"})
+        finally:
+            paid_customer.reset(scope)
+        with self.assertRaises(RuntimeError):
+            complete("s", [], 10, 0.2)
+        reserve.assert_called_with("kishin_reserve_model_attempt", {})
+        network.assert_not_called()

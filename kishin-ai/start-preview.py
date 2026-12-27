@@ -765,7 +765,13 @@ def effective_model_budget(now):
 def model_completion(prompt,items,max_tokens,temperature):
     # Reserve every actual provider attempt, including retries and research, before network I/O.
     # Fail closed when the durable budget is unavailable; never switch to a paid fallback.
-    reserved = credit_rpc("kishin_reserve_model_attempt", {})
+    from paid_capacity import paid_customer
+
+    customer = paid_customer.get()
+    reserved = (
+        credit_rpc("kishin_reserve_paid_attempt", {"p_user": customer})
+        if customer else credit_rpc("kishin_reserve_model_attempt", {})
+    )
     if reserved is False:
         raise ModelAllowanceExhausted("Free AI allowance exhausted. Please try again later.")
     if reserved is not True:
@@ -1693,7 +1699,13 @@ class Preview(BaseHTTPRequestHandler):
                         own + "&conversation_id=eq." + ident + "&select=role,content&order=created_at.desc,id.desc&limit=8",
                     ) if ident is not None else []
                     try:
-                        response = generate([*reversed(history), {"role": "user", "content": msg}], memory)
+                        from paid_capacity import paid_customer
+
+                        scope = paid_customer.set(uid if preview_balance < 1 and live_balance > 0 else None)
+                        try:
+                            response = generate([*reversed(history), {"role": "user", "content": msg}], memory)
+                        finally:
+                            paid_customer.reset(scope)
                     except ModelAllowanceExhausted as exc:
                         wait = exc.retry_after_seconds
                         if wait is None:
