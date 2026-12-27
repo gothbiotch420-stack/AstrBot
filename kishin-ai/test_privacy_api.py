@@ -162,7 +162,12 @@ class PrivacyAPI(unittest.TestCase):
             self.assertNotIn(b'href="/join"', request.reply.call_args.args[1])
             gate.return_value = True
             request.do_GET()
-            self.assertIn(b'href="/join"', request.reply.call_args.args[1])
+            page = request.reply.call_args.args[1]
+            self.assertIn(b'href="/join"', page)
+            self.assertIn(b'mailto:kishinkijollc@gmail.com', page)
+            self.assertNotIn(b'Sandbox checkout only', page)
+            self.assertNotIn(b'Public checkout is not available during private testing', page)
+            self.assertIn(b'Only one pack', page)
             request.path = "/join"
             request.do_GET()
             status, page = request.reply.call_args.args

@@ -18,7 +18,7 @@ if(fragment.has('error') || query.has('error')){
 }else if(token && (type === 'recovery' || type === 'invite')){
   const invite = type === 'invite';
   document.getElementById('heading').textContent = invite ? 'Accept your invitation' : 'Reset password';
-  status.textContent = invite ? 'Choose a password for your test account.' : 'Choose a new password.';
+  status.textContent = invite ? 'Choose a password for your KISHIN AI account.' : 'Choose a new password.';
   submit.textContent = invite ? 'Set password' : 'Reset password';
   form.hidden = false;
 }else if(token && (type === 'signup' || type === 'email')){

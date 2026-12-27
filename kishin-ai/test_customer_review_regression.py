@@ -90,3 +90,43 @@ class ReviewRegression(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EditorLimits(unittest.TestCase):
+    def audit(self, question, answer, revised, manifest=""):
+        import time
+
+        completion = Mock(return_value=(json.dumps({"missing": ["detail"], "revised": revised}), "stop"))
+        scope = dict(ns, model_completion=completion, MODEL_ATTEMPT_LIMIT=120,
+                     calls=[], time=time, json=json)
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "audit_answer")
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), "<audit>", "exec"), scope)
+        result = scope["audit_answer"](question, answer, manifest)
+        return result, json.loads(completion.call_args.args[1][0]["content"])
+
+    def test_empty_manifest_never_sent_or_echoed(self):
+        original = "Winter makeup with silver liner."
+        result, packet = self.audit("Suggest winter makeup.", original,
+                                    original + " Based on the empty manifest.")
+        self.assertNotIn("manifest", packet)
+        self.assertEqual(result, original)
+
+    def test_upper_bound_applies_to_revision(self):
+        original = "Winter makeup with silver liner."
+        result, _ = self.audit("Suggest winter makeup under 6 words.", original,
+                               "Winter makeup with bright silver liner.")
+        self.assertEqual(result, original)
+
+    def test_architecture_context_retained(self):
+        _, packet = self.audit("Describe your architecture.", "An assistant.",
+                               "My architecture uses tools.", "tools")
+        self.assertEqual(packet["manifest"], "tools")
+
+    def test_word_limits(self):
+        from live_review import fits_request, requested_word_limit
+
+        self.assertEqual(requested_word_limit("under 70 words."), 69)
+        self.assertTrue(fits_request("at most 2 words", "winter queen"))
+        self.assertFalse(fits_request("under 2 words", "winter queen"))
+        self.assertIsNone(requested_word_limit("under 50 words each"))
+        self.assertTrue(fits_request("What is an empty manifest?", "An empty manifest has no entries."))

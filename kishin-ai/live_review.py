@@ -44,3 +44,32 @@ def live_findings(prompt, answer):
     if relevance_issue(prompt, answer):
         flags.append("irrelevant_self_evaluation")
     return tuple(sorted(set(flags)))
+
+
+def requested_word_limit(question):
+    """Return a total word ceiling only for explicit upper bounds."""
+    match = re.search(
+        r"\b(under|fewer than|less than|at most|no more than|up to|within)\s+"
+        r"([1-9]\d{0,3})\s+words?\b(?!\s+(?:per|each|for each|or more)\b)",
+        question, re.I,
+    )
+    if not match:
+        return None
+    count = int(match[2])
+    if match[1].lower() in ("under", "fewer than", "less than"):
+        count -= 1
+    return count or None
+
+
+def review_artifact(question, answer):
+    """Identify editor boilerplate without censoring discussions of manifests."""
+    return "manifest" not in question.lower() and bool(re.search(
+        r"\b(?:empty|supplied|provided|capability) manifest\b", answer, re.I
+    ))
+
+
+def fits_request(question, answer):
+    limit = requested_word_limit(question)
+    return not review_artifact(question, answer) and (
+        limit is None or len(answer.split()) <= limit
+    )
