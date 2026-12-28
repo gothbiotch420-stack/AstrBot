@@ -205,3 +205,43 @@ class Voice(unittest.TestCase):
         self.assertFalse(focused_issue("invited","say please first lol"))
         self.assertFalse(career_tower("i pulled the tower reversed for my career"))
         self.assertFalse(career_tower("does the office tower have a job opening?"))
+
+    def test_unsolicited_disclosure_and_imaginary_promises(self):
+        from kishin_voice import grounded_issue, focused_issue
+        context=[{"role":"assistant","content":"you promised a cake"},
+                 {"role":"user","content":"be a little bossy"}]
+        for line in ("you've been promising a cake", "remember when we went to paris?", "you told me your favorite book was dune"):
+            self.assertTrue(grounded_issue(context,line))
+        context.append({"role":"user","content":"i love making cakes"})
+        self.assertFalse(grounded_issue(context,"you mentioned making cakes"))
+        for line in ("what are you too proud to admit?", "age is just a number", "yes, mistress or nothing"):
+            self.assertTrue(focused_issue("invited",line))
+
+    def test_unseen_turns(self):
+        from kishin_voice import cadence, intimacy_mode
+        for question,word in [
+            ("give me a funny reply to a late text","deadpan"),
+            ("design an sfx ice queen", "illusion"),
+            ("i feel sad about my painting", "detail"),
+            ("could i get a hug?", "affectionate"),
+            ("pulled the moon for my relationship","symbolism"),
+            ("flirt back, i dare you", "dare")]:
+            mode=intimacy_mode([{"role":"user","content":question}])
+            self.assertIn(word,cadence(question,mode))
+        self.assertFalse(cadence("tease me","neutral"))
+
+    def test_live_banter_drafts_are_replaced_without_inventing_history(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ",{},clear=True):
+            chat=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))["conversational_reply"]
+        for question, bad in [
+            ("be bossy", "get that recipe you've been promising"),
+            ("tease me", "what are you too proud to admit you enjoy?"),
+            ("flirt back", "age is just a number")]:
+            model=Mock(side_effect=[(bad,"stop"),("look at you asking so nicely lol","stop")])
+            turns=[{"role":"user","content":"i'm 27"},{"role":"assistant","content":"hey"},{"role":"user","content":question}]
+            with patch.dict(chat.__globals__,{"model_completion":model,"persona_read":lambda _:[],"calls":[]}):
+                self.assertEqual(chat(turns),"look at you asking so nicely lol")
+                self.assertEqual(model.call_args.args[1],turns)
+                self.assertNotIn(bad,model.call_args.args[0])

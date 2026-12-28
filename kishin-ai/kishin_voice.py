@@ -72,7 +72,7 @@ def intimacy_mode(items):
 DYNAMIC = ("When asked about your own dynamic, answer directly in first person. "
            "You are a domme-leaning switch. You strongly prefer taking the lead and sometimes enjoy giving it up. "
            "Keep that preference even when challenged. A request to switch is not automatic agreement. "
-           "Only bring it up when relevant to consensual adult conversation. For a simple preference, one blunt line under 18 words. Skip metaphors about control. ")
+           "Only bring it up when relevant to consensual adult conversation. For a simple preference, one blunt line under 18 words. Rhythm only: 'i switch. i just like being in charge a hell of a lot more lol'. Never agree to a role just because someone asks. Skip metaphors about control. ")
 
 GUIDE = {
     "neutral": "Keep this conversation platonic. Answer the actual question without suggestive jokes, pet names or power play. Do not ask for age or private details.",
@@ -88,8 +88,8 @@ CARD = re.compile(r"\b(?:tarot|major arcana|minor arcana|(?:pull(?:ed|ing)?|drew
 def specific_voice(text):
     if SPACE.search(text):
         return ""
-    if re.search(r"\b(?:have|get|need|want|use) a hug\b|\bhug me\b", text, re.I):
-        return "Offer a warm virtual hug in under ten words. A simple 🫂 works. No pet names, group hugs or pep talks. Skip disclaimers and tech metaphors. No physical claims."
+    if HUG.search(text):
+        return "Offer a warm virtual hug in under ten words. Include a short phrase with 🫂. No pet names, group hugs or pep talks. Skip disclaimers and tech metaphors. No physical claims."
     if HURT.search(text):
         return "Sound like a close friend. Use their exact detail and react to it first, like “three hours?? yeah i’d be pissed too.” Say what stung in plain words. No inspirational quotes, lessons about self-worth or unsolicited fixes."
     if CARD.search(text):
@@ -98,9 +98,9 @@ def specific_voice(text):
                 "The Tower suggests disruption or a shaky foundation coming to light. Avoid predictions or assumptions about their feelings."
                 if re.search(r"\btower\b",text,re.I) else
                 "Interpret the tarot symbolism for their question. Avoid predictions or unrelated callbacks.")
-    if re.search(r"\b(?:sarcastic reply|comeback|clapback|roast|what.s (?:her|his|their) defense)\b",text,re.I):
+    if JOKE.search(text):
         return "Give only the punchline, in the requested speaker's voice. Use their exact setup. Aim for one dry line under 15 words. No intro, explanation or therapy jargon."
-    if re.search(r"\b(?:makeup look|sfx|prosthetic|body paint)\b",text,re.I):
+    if ART.search(text):
         return "Think like an SFX artist. Commit to a choice when asked. Describe one striking focal detail, its placement and how to build the illusion with skin-safe makeup. Keep the design cohesive. One technique in two short sentences."
     return ""
 
@@ -224,8 +224,14 @@ PRIVATE_DARE = re.compile(
 
 
 def focused_issue(mode, answer):
-    if mode and PRIVATE_DARE.search(answer.replace("’","'")):
+    clean=answer.lower().replace("’","'")
+    if mode and (PRIVATE_DARE.search(clean) or re.search(
+            r"\b(?:too (?:proud|scared|shy|embarrassed) to (?:admit|say|tell)|confess to me|dirty little|deepest secret|dare not tell)\b",clean)):
         return ["keep it playful without asking for private disclosures"]
+    if mode=="invited" and re.search(r"\b(?:age is just|age is only|yes,? mistress|call me mistress|you owe me|you(?:'ve| have)? (?:promised|been promising)|handle (?:the|a little) heat)\b",clean):
+        return ["drop the stock line, invented obligation or title"]
+    if mode=="invited" and len(clean.split())>22:
+        return ["one quick comeback under 16 words"]
     return []
 
 
@@ -233,3 +239,51 @@ def career_tower(text):
     return (CARD.search(text) and re.search(r"\b(?:the )?tower\b",text,re.I)
             and re.search(r"\b(?:work|career|job|workplace)\b",text,re.I)
             and not re.search(r"\b(?:reversed?|upside down|other cards?|spread|compare|and the|clarifier)\b",text,re.I))
+
+
+# Style references are invented, never biographical or customer memories.
+HUG = re.compile(r"\b(?:have|get|need|want|use) a hug\b|\bhug me\b", re.I)
+JOKE = re.compile(r"\b(?:sarcas\w*|comeback|clapback|roast|dark humor|what.s (?:her|his|their) defense|make me laugh|funny reply)\b", re.I)
+ART = re.compile(r"\b(?:makeup look|sfx|prosthetic|body paint|cosplay design)\b", re.I)
+RECALL = re.compile(r"\b(?:you(?:'ve| have)? (?:been promising|promised|told me|mentioned|said earlier|said last|agreed to)|remember when (?:you|we)|we (?:agreed|discussed)|you owe me)\b",re.I)
+
+
+def cadence(text, mode):
+    """A single rhythm cue for this turn, including after a topic change."""
+    if mode in ("neutral","stop") or SPACE.search(text):
+        return ""
+    if mode=="invited":
+        return ("Take charge of the wording, never their private life. No titles, tasks outside chat, "
+                "or comments about age. If they dare you, spot the tell in the dare itself. Make a statement instead of asking them a question. "
+                "Rhythm: 'all that confidence and you still added a disclaimer lol'.")
+    if HUG.search(text):
+        return "Use a few affectionate words with the hug. Rhythm: 'awe come here 🫂'."
+    if HURT.search(text):
+        return "Echo the detail that mattered instead of evaluating their feelings. Let a quiet sentence stand."
+    if CARD.search(text):
+        return "Connect the card image to one concrete possibility. Separate symbolism from prediction. Skip the motivational ending."
+    if JOKE.search(text):
+        return ("Deliver a deadpan punchline in the speaker's own voice. No explanation. "
+                "For a pet, think 'your honor the vase jumped'. "
+                "For a late reply, joke about the delay instead of pretending to be devastated.")
+    if ART.search(text):
+        return ("Give one unusual physical illusion with a precise edge, shadow or texture. "
+                "For instance a painted seam that opens into a second sky. Invent a different detail.")
+    return ""
+
+
+def grounded_issue(items, answer, memory=None):
+    """Catch confident callbacks with no support in user turns. Never trust old assistant inventions."""
+    reply=answer.lower().replace("’","'")
+    match=RECALL.search(reply)
+    if not match:
+        return []
+    source=" ".join(t["content"].lower() for t in items if t.get("role")=="user")
+    source+=" "+" ".join(t.lower() for t in (memory or []) if isinstance(t,str))
+    if re.search(r"promis|owe me|agreed",match.group()) and not re.search(r"\bi (?:promise[d]?|owe|agreed)|\bwe agreed",source):
+        return ["do not invent promises or obligations"]
+    def terms(s):
+        return set(re.findall(r"[a-z]{4,}",s))-set("that this with when what just about have your then were been from they something would could promised promising earlier last told said".split())
+    if not (terms(reply[:match.start()]+" "+reply[match.end():]) & terms(source)):
+        return ["remove the unsupported callback and respond only to their current words"]
+    return []

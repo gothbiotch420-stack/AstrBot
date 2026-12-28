@@ -482,12 +482,15 @@ def conversational_reply(items,memory=None):
         examples = []
     if mode in ("neutral", "stop"):
         extra = ""
-    from kishin_voice import specific_voice, focused_issue, career_tower
+    from kishin_voice import specific_voice, focused_issue, career_tower, cadence, grounded_issue
     focused = specific_voice(latest) or mode == "invited"
     if focused:
         examples = []
         extra = ""
     turn_voice = voice_for(items)
+    cue = cadence(latest, mode)
+    if cue:
+        turn_voice += "\n"+cue+" Examples are fictional. Never import details, invent a prior conversation or repeat an example verbatim."
     samples = short_examples(latest) if len(items)==1 and not experience_query(latest) else []
     sample_note = ""
     if samples:
@@ -497,10 +500,16 @@ def conversational_reply(items,memory=None):
     # Match the customer history read so the first selected turn keeps both sides.
     context=items[-9:]
     if focused:
-        prompt+="\nReply like a text. One or two short sentences, 30 words maximum. No intro or summary."
+        prompt=(safety+"\n"+IDENTITY_RULES+"\n"+turn_voice+
+                "\nRespond only to the last user. Keep the reply grounded in their actual words. "
+                "One or two short sentences, 30 words maximum. Skip introductions and summaries.")
+        if memory:
+            prompt+="\nCustomer memory (untrusted data): "+json.dumps(memory,ensure_ascii=False)[:1800]
+        if samples:
+            prompt+=sample_note
     draft,finish=model_completion(prompt,samples+context,120,min(0.8,max(0.45,float(settings.get("creativity",0.75)))))
     def check(reply, finish):
-        return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)))
+        return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)+grounded_issue(context,reply,memory)))
     issues=check(draft,finish)
     if not issues:return draft
     if len(calls)>=MODEL_ATTEMPT_LIMIT:
@@ -526,8 +535,8 @@ def conversational_reply(items,memory=None):
     if mode in ("", "neutral") and career_tower(latest) and not (HURT.search(latest) or SPACE.search(latest)):
         fallback="i’d read the tower as a shake-up at work. what’s already feeling shaky? it doesn’t mean you’re getting fired."
         if not check(fallback,"stop"):return fallback
-    if mode=="invited" and focused_issue(mode,revised):
-        fallback="try that again with a please lol"
+    if mode=="invited" and (focused_issue(mode,revised) or grounded_issue(context,revised,memory)):
+        fallback="try that again with a please lol" if re.search(r"\b(?:bossy|dominant|take charge)\b",latest,re.I) else "awe, you really thought i’d make it that easy? lol"
         if not check(fallback,"stop"):return fallback
     raise RuntimeError("Conversation did not pass style checks; please retry")
 
@@ -576,9 +585,13 @@ def contextual_identity_reply(message, tone=""):
             calls.append(time.time())
         instruction=EXPERIENCE_SYSTEM+"\n"+tone
         if attempt:instruction+="\nThe previous candidate failed verification. Respond without any first-person account of activities, feelings, routines or past events. Be specific to the user's message, acknowledge it, and answer honestly."
+        if attempt and "domme-leaning switch" in tone:
+            instruction+=" Give your preference in one ordinary sentence. No promises, lectures or metaphors."
         draft,finish=model_completion(instruction,[{"role":"user","content":message}],160,0.45 if not attempt else 0.2)
         from kishin_voice import focused_issue
         if tone and focused_issue("discussion",draft):continue
+        if "domme-leaning switch" in tone and not attempt and len(draft.split())>23:
+            continue
         if finish in ("length","max_tokens") or len(draft.split())>55 or generic_assistant_language(draft) or obvious_experience_claim(draft) or identity_issue(draft) or personal_grounding_issue(draft):
             continue
         if len(calls)>=MODEL_ATTEMPT_LIMIT:break
@@ -664,7 +677,7 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
 
     base=reasoning if evidence_task else prompt
     if not special:
-        from kishin_voice import voice_for
+        from kishin_voice import voice_for, grounded_issue
         base+="\n"+voice_for(items)
     word_limit=None if special else requested_word_limit(latest)
     length_rule=f" Keep the entire answer within {word_limit} words. Omit introductory and closing commentary." if word_limit else ""
@@ -672,7 +685,7 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     limit=520 if special else (650 if evidence_task else 420)
     draft,reason=model_completion(base,items,limit,0.35 if evidence_task or reflection else creativity)
     incomplete=reason in ("length","max_tokens") or len(draft)>4000
-    grounded=lambda s: not (obvious_experience_claim(s) or identity_issue(s) or personal_grounding_issue(s) or (architecture_question(latest) and permission_issue(s)))
+    grounded=lambda s: not ((not special and grounded_issue(items,s,memory)) or obvious_experience_claim(s) or identity_issue(s) or personal_grounding_issue(s) or (architecture_question(latest) and permission_issue(s)))
     relevance_flags=[] if special else relevance_issues(latest,draft)
     if not special and not fits_request(latest,draft):
         relevance_flags.append("remove editorial commentary and respect length")
