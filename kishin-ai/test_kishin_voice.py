@@ -60,6 +60,14 @@ class Voice(unittest.TestCase):
         self.assertTrue(voice_issues("i'm embarrassed", "that must sting, huh?"))
         self.assertFalse(voice_issues("i'm embarrassed", "you put work into it. of course you wanted them to notice."))
 
+    def test_empathy_and_examples(self):
+        from kishin_voice import short_examples
+        self.assertTrue(voice_issues("i feel stupid", "that's kinda sad. anyway..."))
+        self.assertFalse(voice_issues("i feel stupid", "it's okay to care."))
+        self.assertFalse(short_examples("i feel stupid. i need quiet."))
+        self.assertFalse(short_examples("hi"))
+        self.assertEqual(len(short_examples("i feel stupid")),4)
+
     def test_actual_chat_routing(self):
         import runpy
         with patch.dict("os.environ",{},clear=True):

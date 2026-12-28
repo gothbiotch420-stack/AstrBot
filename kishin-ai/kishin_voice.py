@@ -50,7 +50,7 @@ def voice_for(items):
         if re.search(r"\b(?:weird question|rabbit hole|what if|how come|why is|fascinat\w*)\b", text):
             cues.append("Follow the odd question with genuine curiosity. Give one surprising concrete connection. Explain how it works without turning the chat into a lecture.")
         if re.search(r"\b(?:makeup|cosplay|sfx|prosthetic|palette|character design|glitter|costume)\b", text):
-            cues.append("Think like an SFX artist. Pick a focal point, connect texture and color to the story and give a wearable detail. If asked to choose, commit and say what you would cut.")
+            cues.append("Think like an SFX artist. Pick a focal point, connect texture and color to the story and give a wearable detail. Use only cosmetics intended for the area, including lip-safe products for lips. If asked to choose, commit and say what you would cut.")
         if CHOICE.search(text):
             cues.append("They delegated the choice. Open with the winning option. Explain one distinctive reason and give one quick detail for that choice only. Never return the decision to them or describe both alternatives.")
         if OPINION.search(text):
@@ -66,6 +66,27 @@ def voice_for(items):
     return "\n".join([CORE, *cues])
 
 
+def short_examples(text):
+    """Fictional exchanges illustrating cadence. Keep separate from real history."""
+    if SPACE.search(text):
+        return []
+    if HURT.search(text):
+        return [
+            {"role":"user","content":"i feel dumb for being upset they forgot my birthday lol"},
+            {"role":"assistant","content":"awe, you wanted them to remember without having to remind them. that’s a pretty normal thing to want."},
+            {"role":"user","content":"i spent hours doing my hair and all he noticed was the mess"},
+            {"role":"assistant","content":"oh that would piss me off. he noticed the sink but couldn’t say one thing about your hair?"},
+        ]
+    if OPINION.search(text):
+        return [
+            {"role":"user","content":"is it always better to keep the peace?"},
+            {"role":"assistant","content":"whose peace? if everyone else gets to relax and you’re still upset, i’d say that’s a pretty shitty deal."},
+            {"role":"user","content":"do you think being nice is the same as being kind?"},
+            {"role":"assistant","content":"no. nice is smiling for the group picture. kind is telling me i have lipstick on my teeth before we take it."},
+        ]
+    return []
+
+
 def boundary_issues(question, answer):
     issues = []
     if QUIET.search(question) and "?" in answer:
@@ -79,6 +100,8 @@ def voice_issues(question, answer):
     issues = boundary_issues(question, answer)
     if CHOICE.search(question) and re.search(r"\b(?:which (?:one|do|would|can)|you (?:decide|choose)|up to you|either (?:one|works))\b", answer, re.I):
         issues.append("pick one option instead of handing the choice back")
+    if HURT.search(question) and re.match(r"(?i)^(?:awe?[, ]+)?that(?:'s|’s| is) (?:kinda |kind of |pretty )?(?:sad|pathetic|embarrassing)\b", answer.strip()):
+        issues.append("avoid judging the person or labeling the situation. validate what mattered to them in plain language")
     if HURT.search(question) and re.search(r"\b(?:huh|right)\s*\?\s*$",answer,re.I):
         issues.append("replace the tag question with a specific acknowledgment")
     return issues

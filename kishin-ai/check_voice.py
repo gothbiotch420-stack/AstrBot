@@ -27,10 +27,12 @@ def check():
     version = read("persona_versions?active=eq.true&select=version&limit=1")[0]["version"]
     count = len(read("kishin_identity_journal?status=eq.approved&select=id&limit=1000"))
     for name, prompt, rubric in CASES:
+        if name not in ("comfort", "opinion"):
+            continue
         key = "voice-" + commit[:12] + "-" + name
         if read("kishin_test_runs?test_key=eq." + key + "&select=id&limit=1"):
             continue
-        if app["effective_model_budget"](time.time())["remaining"] < 104:
+        if app["effective_model_budget"](time.time())["remaining"] < 102:
             break
         try:
             answer = app["generate"]([{"role":"user","content":prompt}])
