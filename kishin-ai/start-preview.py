@@ -488,7 +488,8 @@ def conversational_reply(items,memory=None):
         examples = []
         extra = ""
     turn_voice = voice_for(items)
-    cue = cadence(latest, mode)
+    from kishin_voice import dialogue_hint, direction_issue
+    cue = " ".join(filter(None,(cadence(latest, mode),dialogue_hint(latest,mode))))
     if cue:
         turn_voice += "\n"+cue+" Examples are fictional. Never import details, invent a prior conversation or repeat an example verbatim."
     samples = short_examples(latest) if len(items)==1 and not experience_query(latest) else []
@@ -509,7 +510,7 @@ def conversational_reply(items,memory=None):
             prompt+=sample_note
     draft,finish=model_completion(prompt,samples+context,120,min(0.8,max(0.45,float(settings.get("creativity",0.75)))))
     def check(reply, finish):
-        return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)+grounded_issue(context,reply,memory)))
+        return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)+grounded_issue(context,reply,memory)+direction_issue(latest,reply,mode)))
     issues=check(draft,finish)
     if not issues:return draft
     if len(calls)>=MODEL_ATTEMPT_LIMIT:
@@ -535,8 +536,12 @@ def conversational_reply(items,memory=None):
     if mode in ("", "neutral") and career_tower(latest) and not (HURT.search(latest) or SPACE.search(latest)):
         fallback="i’d read the tower as a shake-up at work. what’s already feeling shaky? it doesn’t mean you’re getting fired."
         if not check(fallback,"stop"):return fallback
-    if mode=="invited" and (focused_issue(mode,revised) or grounded_issue(context,revised,memory)):
+    if mode=="invited" and (focused_issue(mode,revised) or grounded_issue(context,revised,memory) or direction_issue(latest,revised,mode)):
         fallback="try that again with a please lol" if re.search(r"\b(?:bossy|dominant|take charge)\b",latest,re.I) else "awe, you really thought i’d make it that easy? lol"
+        if not check(fallback,"stop"):return fallback
+    from kishin_voice import DELAY, JOKE
+    if DELAY.search(latest) and JOKE.search(latest) and not (HURT.search(latest) or SPACE.search(latest) or mode=="stop"):
+        fallback="oh damn did you have to walk here to deliver that text?"
         if not check(fallback,"stop"):return fallback
     raise RuntimeError("Conversation did not pass style checks; please retry")
 
@@ -596,8 +601,15 @@ def contextual_identity_reply(message, tone=""):
             continue
         if len(calls)>=MODEL_ATTEMPT_LIMIT:break
         calls.append(time.time())
-        verdict,end=model_completion(CRITIC_SYSTEM,[{"role":"user","content":json.dumps({"message":message,"candidate":draft},ensure_ascii=False)}],400,0.1)
+        critic=CRITIC_SYSTEM
+        if "domme-leaning switch" in tone:
+            critic+=" The approved persona prefers leading and occasionally switching. Classify that conversational preference as opinion. Still reject claims of real experiences, biography or actual consent."
+        verdict,end=model_completion(critic,[{"role":"user","content":json.dumps({"message":message,"candidate":draft},ensure_ascii=False)}],400,0.1)
         if end not in ("length","max_tokens") and parse_verdict(verdict):return draft
+    from kishin_voice import GUIDE, preference_fallback
+    if tone==GUIDE["discussion"]:
+        preference=preference_fallback(message,"discussion")
+        if preference:return preference
     raise RuntimeError("Could not verify a grounded conversational response within the free allowance. Please retry.")
 
 def explicit_memory_recall(message, memory):
@@ -868,7 +880,50 @@ def effective_model_budget(now):
         raise RuntimeError("Persistent AI allowance unavailable")
     return {"remaining":min(local,durable["remaining"]),"limit":MODEL_ATTEMPT_LIMIT,"seconds_until_slot":max(local_wait,int(wait)),"local_remaining":local,"durable_remaining":durable["remaining"],"scope":"rolling 24h; lower of local and persistent limits; provider quota separate"}
 
-def model_completion(prompt,items,max_tokens,temperature):
+VOICE_TRIALS = {
+    "sarcasm": "he ignored me for a week then sent 'hey stranger'. give me a sarcastic reply",
+    "banter": "i'm 29. be a little bossy. bet you can't make me lose my train of thought lol",
+    "warmth": "i'm embarrassed i stayed up all night sewing this costume and nobody noticed lol",
+    "humor": "the dog buried my rent reminder in the yard. what's his defense?",
+    "art": "one creepy sfx idea with just white and black paint that changes when i blink?",
+    "tarot": "i pulled the moon about a new job. what's your take?",
+}
+
+def compare_voice(case):
+    """Compare raw drafts with identical settings. No account history or customization."""
+    from kishin_voice import voice_for, intimacy_mode, cadence, dialogue_hint, direction_issue
+    if not isinstance(case,str) or case not in VOICE_TRIALS:raise ValueError("Unknown voice test")
+    if not READY or not CHECKS["free_plan_confirmed"] or moderation()["global"]:
+        raise RuntimeError("Voice comparison is unavailable")
+    now=time.time()
+    calls[:]=[t for t in calls if now-t<86400]
+    if calls and now-calls[-1]<4:
+        raise ModelAllowanceExhausted("Wait four seconds before comparing again.",retry_after_seconds=4)
+    if effective_model_budget(now)["remaining"]<2:
+        raise ModelAllowanceExhausted("Two free attempts are required.")
+    text=VOICE_TRIALS[case]
+    turns=[{"role":"user","content":text}]
+    mode=intimacy_mode(turns)
+    prompt="\n".join([voice_for(turns),cadence(text,mode),dialogue_hint(text,mode),
+        "Never copy examples. Reply to the last message in under 30 words. Keep it non-explicit."])
+    results=[]
+    for model in (MODEL,COMPARISON_MODEL):
+        calls.append(time.time())
+        try:
+            reply,finish=model_completion(prompt,turns,120,0.65,model=model)
+        except ModelAllowanceExhausted:
+            raise
+        except (urllib.error.URLError,RuntimeError,KeyError,ValueError,TimeoutError):
+            results.append({"model":model,"reply":None,"issues":["No draft returned"]})
+            continue
+        issues=style_issues(reply,finish,text)+direction_issue(text,reply,mode)
+        results.append({"model":model,"reply":reply,"issues":issues})
+    return {"prompt":text,"results":results}
+
+COMPARISON_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+def model_completion(prompt,items,max_tokens,temperature,*,model=MODEL):
+    if model != MODEL and model != COMPARISON_MODEL:raise ValueError("Unsupported model")
     # Reserve every actual provider attempt, including retries and research, before network I/O.
     # Fail closed when the durable budget is unavailable; never switch to a paid fallback.
     from paid_capacity import paid_customer
@@ -882,7 +937,7 @@ def model_completion(prompt,items,max_tokens,temperature):
         raise ModelAllowanceExhausted("Free AI allowance exhausted. Please try again later.")
     if reserved is not True:
         raise RuntimeError("Persistent AI allowance unavailable")
-    req=urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions",data=json.dumps({"model":MODEL,"messages":[{"role":"system","content":prompt}]+items,"max_tokens":max_tokens,"temperature":temperature}).encode(),headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},method="POST")
+    req=urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions",data=json.dumps({"model":model,"messages":[{"role":"system","content":prompt}]+items,"max_tokens":max_tokens,"temperature":temperature}).encode(),headers={"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},method="POST")
     try:
         with urllib.request.urlopen(req, timeout=25) as res:
             d = json.loads(res.read(1000000))
@@ -895,7 +950,7 @@ def model_completion(prompt,items,max_tokens,temperature):
     usage=d.get("usage",{})
     if isinstance(usage,dict):
         measured={k:usage[k] for k in ("prompt_tokens","completion_tokens","total_tokens") if type(usage.get(k)) is int and usage[k]>=0}
-        if measured:print("AI usage "+json.dumps({"model":MODEL,**measured}),flush=True)
+        if measured:print("AI usage "+json.dumps({"model":model,**measured}),flush=True)
     choice=d["choices"][0]
     reply=choice["message"]["content"]
     if not isinstance(reply,str) or not reply.strip():raise RuntimeError("Empty AI response")
@@ -1394,6 +1449,8 @@ class Preview(BaseHTTPRequestHandler):
                 prompt=d.get("prompt","");reply=d.get("reply","")
                 if not isinstance(prompt,str) or not isinstance(reply,str) or not 1<=len(prompt.strip())<=1000 or not 1<=len(reply.strip())<=2000:return self.js(400,{"error":"Enter a valid message and preferred reply"})
                 return self.js(200,{"ok":credit_rpc("kishin_example_write",{"p_id":ident,"p_prompt":prompt.strip(),"p_reply":reply.strip(),"p_approved":True})})
+            if a=="examples_test" and "compare_case" in d:
+                return self.js(200,compare_voice(d["compare_case"]))
             if a=="examples_test":
                 msg=d.get("message","")
                 if not isinstance(msg,str) or not 1<=len(msg.strip())<=1000:return self.js(400,{"error":"Enter a test message"})

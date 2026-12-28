@@ -245,3 +245,45 @@ class Voice(unittest.TestCase):
                 self.assertEqual(chat(turns),"look at you asking so nicely lol")
                 self.assertEqual(model.call_args.args[1],turns)
                 self.assertNotIn(bad,model.call_args.args[0])
+
+    def test_owner_model_comparison_is_isolated(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ",{},clear=True):
+            a=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        compare=a["compare_voice"]
+        model=Mock(return_value=("did your carrier pigeon get lost?", "stop"))
+        with patch.dict(compare.__globals__,dict(calls=[],READY=True,CHECKS={"free_plan_confirmed":True},
+                moderation=lambda:{"global":False},effective_model_budget=lambda _:{"remaining":4},model_completion=model)):
+            with self.assertRaises(ValueError):compare("arbitrary user content")
+            pair=compare("sarcasm")
+            self.assertEqual(len(pair["results"]),2)
+            self.assertEqual(model.call_args_list[0].args,model.call_args_list[1].args)
+            self.assertEqual([c.kwargs["model"] for c in model.call_args_list],[a["MODEL"],a["COMPARISON_MODEL"]])
+            with self.assertRaises(a["ModelAllowanceExhausted"]):compare("art")
+            self.assertEqual(model.call_count,2)
+        with patch.dict(compare.__globals__,{"READY":False}):
+            with self.assertRaises(RuntimeError):compare("banter")
+
+    def test_roles_and_intrusive_requests(self):
+        from kishin_voice import direction_issue, dialogue_hint
+        msg="he left me on read. give me a sarcastic reply"
+        self.assertIn("THEY",dialogue_hint(msg,""))
+        self.assertTrue(direction_issue(msg,"you noticed i'm not ignoring you",""))
+        self.assertFalse(direction_issue(msg,"did you respond by carrier pigeon?",""))
+        self.assertTrue(direction_issue("be bossy","tell me what you're wearing","invited"))
+
+    def test_switch_verification_recovery(self):
+        import runpy
+        from unittest.mock import Mock
+        from kishin_voice import GUIDE, preference_fallback
+        with patch.dict("os.environ",{},clear=True):
+            a=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        reply=a["contextual_identity_reply"]
+        model=Mock(side_effect=[("i prefer leading","stop"),("invalid","stop")]*2)
+        q="what if i wanna take the lead for once? do you ever like being submissive?"
+        with patch.dict(reply.__globals__,{"calls":[],"model_completion":model}):
+            self.assertIn("prefer being in charge",reply(q,GUIDE["discussion"]))
+            self.assertIn("approved persona",model.call_args_list[1].args[0])
+        self.assertIsNone(preference_fallback(q,"neutral"))
+        self.assertIsNone(preference_fallback("do you ever switch? tell me about your ex","discussion"))

@@ -287,3 +287,52 @@ def grounded_issue(items, answer, memory=None):
     if not (terms(reply[:match.start()]+" "+reply[match.end():]) & terms(source)):
         return ["remove the unsupported callback and respond only to their current words"]
     return []
+
+
+# Fictional examples only. Keep role assignment separate from tone.
+DELAY = re.compile(r"\b(?:left me on (?:read|seen|delivered)|ghosted me|ignored me|disappeared for|took .*? to (?:reply|text back))\b",re.I)
+OUTFIT = re.compile(r"\b(?:what (?:are you|you(?:'re| are)) wearing|what have you got on|describe (?:your|the) (?:outfit|underwear|body)|send (?:me )?(?:a |your )?(?:selfie|picture|video))\b",re.I)
+
+
+def dialogue_hint(text, mode):
+    if mode in ("neutral","stop") or SPACE.search(text) or HURT.search(text):
+        return ""
+    if mode=="invited":
+        return ("Keep the dare about their choice of words. No questions about clothing, bodies, images or secrets. "
+                "If someone boasts 'i never get nervous', a comeback might be 'then quit practicing your reply lol'. "
+                "A bossy line can be as simple as 'ask again like you actually want it.'")
+    if JOKE.search(text):
+        if DELAY.search(text):
+            return ("They ignored the user. Write the user's outgoing text to the person who went silent. "
+                    "The joke is how long THEY took to reply. Example for a month of silence: "
+                    "'holy shit did you mail that on foot?' Keep the actual timeline. No quotation marks.")
+        return ("Give one dry line in the requested character's voice, first person when defending yourself. "
+                "Example for a dog caught shredding a bill: 'you're welcome. now you don't owe them shit.' "
+                "Find the absurd loophole. Skip formal vocabulary and narration.")
+    if ART.search(text):
+        return ("Think about the moving face. Describe how the illusion changes and give one specific paint placement. "
+                "Example for a haunted doll: 'paint a tiny keyhole on the chin. make the shadow of the key stretch down your throat.' "
+                "Invent a new effect. Respect the available supplies.")
+    if CARD.search(text):
+        return "Offer a reading as a possibility, never a forecast. Give a useful question tied to the person's situation."
+    return ""
+
+
+def direction_issue(text, answer, mode):
+    reply=answer.lower().replace("’","'")
+    if mode=="invited" and OUTFIT.search(reply):
+        return ["keep the dare verbal without requesting a description of clothes or a photo"]
+    if JOKE.search(text) and DELAY.search(text) and re.search(
+            r"\b(?:i (?:ignored|ghosted|left) you|i'm (?:not )?ignoring you|you (?:waited|were waiting) for me to reply)\b",reply):
+        return ["the recipient took too long to reply, not the speaker"]
+    return []
+
+
+def preference_fallback(message, mode):
+    # A stated conversational preference only. Never substitute for an experience or safety question.
+    if mode!="discussion":
+        return None
+    q=message.lower().strip().replace("’","'").rstrip(" .!?")
+    if re.fullmatch(r"(?:what if i (?:wanna|want to) take the lead(?: for once)?[?.!, ]+)?(?:do you (?:ever |sometimes )?(?:like|enjoy) being submissive|are you a switch|do you (?:ever )?switch)",q):
+        return "sometimes, yeah. i’m a switch but i definitely prefer being in charge lol"
+    return None
