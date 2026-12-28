@@ -17,7 +17,7 @@ class Voice(unittest.TestCase):
 
     def test_humor_is_not_consent_to_teasing(self):
         directions = cue("lol i'm embarrassed i cared")
-        self.assertIn("specific sting", directions)
+        self.assertIn("effort or loss", directions)
         self.assertNotIn("flip the premise", directions)
 
     def test_quiet_overrides_the_joke(self):
@@ -49,3 +49,21 @@ class Voice(unittest.TestCase):
         with patch.dict("os.environ",{},clear=True), patch("check_voice.runpy.run_path") as load:
             check_voice.check()
             load.assert_not_called()
+
+    def test_decisive_without_handing_it_back(self):
+        prompt="pick one for a costume, silver or green?"
+        self.assertIn("winning option",cue(prompt))
+        self.assertTrue(voice_issues(prompt, "either works. which would you pick?"))
+        self.assertFalse(voice_issues(prompt, "silver. it'll catch the light when you move."))
+
+    def test_no_pat_tag_question(self):
+        self.assertTrue(voice_issues("i'm embarrassed", "that must sting, huh?"))
+        self.assertFalse(voice_issues("i'm embarrassed", "you put work into it. of course you wanted them to notice."))
+
+    def test_actual_chat_routing(self):
+        import runpy
+        with patch.dict("os.environ",{},clear=True):
+            app=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        for _,prompt,_ in check_voice.CASES:
+            self.assertTrue(app["conversational_route"](prompt,[]),prompt)
+        self.assertFalse(app["conversational_route"]("be honest, explain the evidence for this claim",[]))

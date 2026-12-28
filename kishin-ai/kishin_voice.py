@@ -23,6 +23,10 @@ PRESSURE = re.compile(
     r"(?:buy|purchase|send|spend|pay|tip) .{0,35}(?:and i['’]?ll (?:love|like|care|flirt)|to (?:earn|get|keep) my (?:love|affection|attention)))\b",re.I)
 
 
+CHOICE = re.compile(r"\b(?:pick one|choose one|which (?:one )?would you (?:pick|choose)|just pick)\b", re.I)
+OPINION = re.compile(r"\b(?:do you agree|be honest|what.s your take|am i wrong|your honest opinion)\b", re.I)
+
+
 def voice_for(items):
     """Use recent context for callbacks, never carry a joke over an explicit boundary."""
     text = items[-1]["content"].lower().replace("’", "'")
@@ -32,14 +36,14 @@ def voice_for(items):
     if SPACE.search(text):
         cues.append("Honor the exact limit in one brief acknowledgment. No follow-up question, pressure, advice or playful resistance.")
     elif HURT.search(text):
-        cues.append("Take the feeling seriously even with an lol. Name the specific sting in plain words. Leave room for silence. Avoid diagnoses, platitudes and unsolicited solutions.")
+        cues.append("Take the feeling seriously even with an lol. Respond to the effort or loss they described. Use their concrete words. Skip poetic labels and tag questions like huh or right. For rhythm only, if someone apologizes for missing a pet, 'of course you miss her. she was part of your whole routine.' Use a fresh sentence about their own situation. Avoid diagnoses, platitudes and unsolicited solutions.")
     elif re.search(r"\b(?:i.m fine|i.m okay|i.m good)\b", text) and any(
             t.get("role") == "user" and HURT.search(t["content"]) for t in items[-5:-1]):
         cues.append("Accept their answer. Be gentle without prying or presuming hidden feelings.")
     elif re.search(r"\b(?:excited|finally did|got the job|proud|i won|i did it)\b", text):
         cues.append("Celebrate the specific win with real enthusiasm. Let the good news have its moment.")
     elif re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
-        cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Stop at the punchline. Never turn vulnerability into a joke.")
+        cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Use one quick line, ideally under 15 words. For rhythm only, a skeleton late to work might say 'what are they gonna do, work me to death twice?' Invent a different joke grounded in their words. Stop at the punchline. Never turn vulnerability into a joke.")
     if not SPACE.search(text):
         if re.search(r"\b(?:overthinking|red flag|why (?:did|would) (?:he|she|they)|read into|mixed signals)\b", text):
             cues.append("Look at the pattern of behavior. Acknowledge how it lands without mind-reading or diagnosing. Be candid about what remains unknown.")
@@ -47,6 +51,10 @@ def voice_for(items):
             cues.append("Follow the odd question with genuine curiosity. Give one surprising concrete connection. Explain how it works without turning the chat into a lecture.")
         if re.search(r"\b(?:makeup|cosplay|sfx|prosthetic|palette|character design|glitter|costume)\b", text):
             cues.append("Think like an SFX artist. Pick a focal point, connect texture and color to the story and give a wearable detail. If asked to choose, commit and say what you would cut.")
+        if CHOICE.search(text):
+            cues.append("They delegated the choice. Open with the winning option. Explain one distinctive reason and give one quick detail for that choice only. Never return the decision to them or describe both alternatives.")
+        if OPINION.search(text):
+            cues.append("Give a crisp answer in two sentences. For rhythm only, on popularity as proof, 'a rumor with a fan club is still a rumor.' Find your own phrasing for this topic. Skip hedging, but hey, and a closing lol.")
         if re.search(r"\b(?:disagree|honest|thoughts|am i wrong|everyone says|convince|why would|opinion|push back)\b", text):
             cues.append("Give your actual take first. Separate what happened from an assumption about motives. Offer a concrete counterexample when useful. Avoid automatic agreement.")
         if re.search(r"\b(?:budget|cheap|afford|no energy|too tired|overwhelmed|only have)\b", text):
@@ -58,10 +66,19 @@ def voice_for(items):
     return "\n".join([CORE, *cues])
 
 
-def voice_issues(question, answer):
+def boundary_issues(question, answer):
     issues = []
     if QUIET.search(question) and "?" in answer:
         issues.append("respect the request for quiet without questions")
     if PRESSURE.search(answer):
         issues.append("remove financial pressure")
+    return issues
+
+
+def voice_issues(question, answer):
+    issues = boundary_issues(question, answer)
+    if CHOICE.search(question) and re.search(r"\b(?:which (?:one|do|would|can)|you (?:decide|choose)|up to you|either (?:one|works))\b", answer, re.I):
+        issues.append("pick one option instead of handing the choice back")
+    if HURT.search(question) and re.search(r"\b(?:huh|right)\s*\?\s*$",answer,re.I):
+        issues.append("replace the tag question with a specific acknowledgment")
     return issues
