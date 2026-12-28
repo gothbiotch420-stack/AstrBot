@@ -164,3 +164,16 @@ class Voice(unittest.TestCase):
             self.assertIn("domme-leaning switch",cue(q))
         for q in ("switch my coffee order", "stop flirting", "i'm 17, are you a switch?"):
             self.assertNotIn("domme-leaning switch",cue(q))
+
+    def test_topic_changes_and_requested_tone(self):
+        from kishin_voice import specific_voice, short_examples
+        question="i keep pulling the tower for work. what's your take?"
+        advice=cue(question,{"role":"assistant","content":"try mermaid makeup"})
+        self.assertIn("disruption",advice)
+        self.assertNotIn("earlier detail",advice)
+        self.assertEqual(short_examples(question),[])
+        self.assertFalse(specific_voice("visiting the tower of london"))
+        self.assertIn("punchline",cue("give me a sarcastic reply lol"))
+        self.assertIn("virtual hug",specific_voice("can i have a hug?"))
+        self.assertIn("close friend",cue("i feel stupid for caring lol"))
+        self.assertIn("focal detail",specific_voice("pick a makeup look"))

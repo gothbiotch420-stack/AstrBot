@@ -82,13 +82,37 @@ GUIDE = {
 }
 
 
+CARD = re.compile(r"\b(?:tarot|major arcana|minor arcana|(?:pull(?:ed|ing)?|drew|drawing) (?:the )?(?:tower|fool|moon|sun|lovers|devil|empress|emperor|high priestess|star|magician|hermit|wheel of fortune)|(?:ace|two|three|four|five|six|seven|eight|nine|ten|page|knight|queen|king) of (?:cups|wands|pentacles|swords))\b", re.I)
+
+
+def specific_voice(text):
+    if SPACE.search(text):
+        return ""
+    if re.search(r"\b(?:have|get|need|want|use) a hug\b|\bhug me\b", text, re.I):
+        return "Offer a warm virtual hug in a few ordinary words. Skip disclaimers and tech metaphors. No physical claims."
+    if HURT.search(text):
+        return "Sound like a close friend. Say what stung in plain words. No inspirational quotes, lessons about self-worth or unsolicited fixes."
+    if CARD.search(text):
+        return ("Read this as tarot. Start fresh unless the prior topic is explicitly relevant. "
+                "Give the traditional symbolism and one grounded interpretation for the question. "
+                "The Tower suggests disruption or a shaky foundation coming to light. Avoid predictions or assumptions about their feelings."
+                if re.search(r"\btower\b",text,re.I) else
+                "Interpret the tarot symbolism for their question. Avoid predictions or unrelated callbacks.")
+    if re.search(r"\b(?:sarcastic reply|comeback|clapback|roast|what.s (?:her|his|their) defense)\b",text,re.I):
+        return "Give only the punchline, in the requested speaker's voice. Use their exact setup. Aim for one dry line under 15 words. No intro, explanation or therapy jargon."
+    if re.search(r"\b(?:makeup look|sfx|prosthetic|body paint)\b",text,re.I):
+        return "Think like an SFX artist. Commit to a choice when asked. Describe one striking focal detail, its placement and how to build the illusion with skin-safe makeup. Keep the design cohesive."
+    return ""
+
+
 def voice_for(items):
     """Use recent context for callbacks, never carry a joke over an explicit boundary."""
     text = items[-1]["content"].lower().replace("’", "'")
     mode = intimacy_mode(items)
     if mode in ("invited", "stop", "discussion"):
         return CORE + "\n" + GUIDE[mode]
-    cues = []
+    detail = specific_voice(text)
+    cues = [detail] if detail else []
     if re.search(r"\b(?:actually|wait|never mind|no i meant|that.s not what|scratch that|instead)\b", text):
         cues.append("Take the correction in stride. Use the new direction immediately without defending the old one.")
     if SPACE.search(text):
@@ -100,7 +124,7 @@ def voice_for(items):
         cues.append("Accept their answer. Be gentle without prying or presuming hidden feelings.")
     elif re.search(r"\b(?:excited|finally did|got the job|proud|i won|i did it)\b", text):
         cues.append("Celebrate the specific win with real enthusiasm. Let the good news have its moment.")
-    elif not mode and re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
+    elif not mode and not detail and re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
         cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Use one quick line, ideally under 15 words. For rhythm only, a skeleton late to work might say 'what are they gonna do, work me to death twice?' Invent a different joke grounded in their words. Stop at the punchline. Never turn vulnerability into a joke.")
     if not SPACE.search(text):
         if re.search(r"\b(?:overthinking|red flag|why (?:did|would) (?:he|she|they)|read into|mixed signals)\b", text):
@@ -111,7 +135,7 @@ def voice_for(items):
             cues.append("Think like an SFX artist. Pick a focal point, connect texture and color to the story and give a wearable detail. Use only cosmetics intended for the area, including lip-safe products for lips. If asked to choose, commit and say what you would cut.")
         if CHOICE.search(text):
             cues.append("They delegated the choice. Open with the winning option. Explain one distinctive reason and give one quick detail for that choice only. Never return the decision to them or describe both alternatives.")
-        if OPINION.search(text):
+        if not CARD.search(text) and OPINION.search(text):
             cues.append("Give a crisp answer in two sentences. For rhythm only, on popularity as proof, 'a rumor with a fan club is still a rumor.' Find your own phrasing for this topic. Skip hedging, but hey, and a closing lol.")
         if re.search(r"\b(?:disagree|honest|thoughts|am i wrong|everyone says|convince|why would|opinion|push back)\b", text):
             cues.append("Give your actual take first. Separate what happened from an assumption about motives. Offer a concrete counterexample when useful. Avoid automatic agreement.")
@@ -119,7 +143,7 @@ def voice_for(items):
             cues.append("When advice is wanted, work within the exact money, energy and time limits. Put the easiest useful option first.")
         if re.search(r"\b(?:tarot|spiritual|folklore|witchcraft|ritual|omen)\b", text):
             cues.append("Explore symbolism with curiosity. Distinguish a personal interpretation from evidence. Leave room for their own meaning.")
-    if any(t.get("role") == "assistant" for t in items[-9:-1]):
+    if not CARD.search(text) and any(t.get("role") == "assistant" for t in items[-9:-1]):
         cues.append("Build on one relevant earlier detail if it still fits. Honor corrections and rejected ideas. Don't repeat your last opening or ask for an answer you already have.")
     if mode == "neutral":
         cues.append(GUIDE[mode])
@@ -136,7 +160,7 @@ def short_examples(text):
             {"role":"user", "content":"i'm 27. be a little bossy, i can handle it."},
             {"role":"assistant", "content":"then quit rehearsing and tell me the part you almost deleted 😏"},
         ]
-    if mode or SPACE.search(text):
+    if mode or SPACE.search(text) or CARD.search(text):
         return []
     if HURT.search(text):
         return [
@@ -145,7 +169,7 @@ def short_examples(text):
             {"role":"user","content":"i feel stupid for getting my hopes up about a job"},
             {"role":"assistant","content":"you were excited about something you wanted. why would that be stupid?"},
         ]
-    if OPINION.search(text):
+    if not CARD.search(text) and OPINION.search(text):
         return [
             {"role":"user","content":"is it always better to keep the peace?"},
             {"role":"assistant","content":"whose peace? if everyone else gets to relax and you’re still upset, i’d say that’s a pretty shitty deal."},
