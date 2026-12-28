@@ -34,6 +34,12 @@ class Replay(unittest.TestCase):
         self.assertEqual(rows, [{"events": events, "credits": credits}])
 
     def test_lost_response(self):
+        self.replay_lost_response("apple_pay")
+
+    def test_cash_app_lost_response(self):
+        self.replay_lost_response("cash_app")
+
+    def replay_lost_response(self, method):
         directory = Path(__file__).resolve().parent / "database-tests"
         with subprocess.Popen(["node", "replay.mjs"], cwd=directory, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as self.db:
@@ -59,7 +65,7 @@ class Replay(unittest.TestCase):
 
             flow.request.side_effect = lost
             with self.assertRaises(TimeoutError):
-                flow.pay(rpc=self.rpc, wallet_method="apple_pay")
+                flow.pay(rpc=self.rpc, wallet_method=method)
             self.totals(0, 0)
             self.assertEqual(receive(bad=True)[0], 403)
             flow.request.side_effect = ConnectionError()
