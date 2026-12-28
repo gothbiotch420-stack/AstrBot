@@ -168,3 +168,21 @@ def voice_issues(question, answer):
     if HURT.search(question) and re.search(r"\b(?:huh|right)\s*\?\s*$",answer,re.I):
         issues.append("replace the tag question with a specific acknowledgment")
     return issues
+
+
+SERVICE_LIMIT = re.compile(
+    r"\b(?:money|cash|tips?|pay(?:ing)?|spend(?:ing)?|payments?|gifts?|financial\w*|"
+    r"broke|debt|afford|budget|rent|unemployed|findom|tribute|gambling|bills|"
+    r"restaurant|waiter|waitress|customer service|volunteering|tennis)\b", re.I)
+
+
+def service_reply(items, memory=None):
+    """Owner's exact comeback, scoped to a direct standalone question."""
+    if not re.fullmatch(r"how\s+can\s+i\s+serve\s+you[.!? ]*", items[-1]["content"].strip(), re.I):
+        return None
+    context = [turn["content"] for turn in items[:-1] if turn.get("role") == "user"]
+    for line in [*context, *(memory or [])]:
+        line = str(line).lower().replace("’", "'")
+        if any(pattern.search(line) for pattern in (CAUTION, LIMIT, SPACE, HURT, SERVICE_LIMIT)):
+            return "just good conversation is plenty."
+    return "not in the way you're thinking lol. but money is a good start"

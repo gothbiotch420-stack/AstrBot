@@ -129,3 +129,21 @@ class Voice(unittest.TestCase):
         self.assertIn("Never solicit gifts",prompt)
         self.assertEqual(len(history),5)
         self.assertEqual(history[-1],turns[0])
+
+    def test_owner_service_line(self):
+        import runpy
+        from kishin_voice import service_reply
+        with patch.dict("os.environ",{},clear=True):
+            app=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        generate=app["generate"]
+        expected="not in the way you're thinking lol. but money is a good start"
+        def user(text):
+            return {"role":"user","content":text}
+        with patch.dict(generate.__globals__,{"moderation":lambda:{"global":False},"model_completion":self.fail}):
+            for text in ("how can i serve you", "How can I serve you?", " how can i serve you ?! "):
+                self.assertEqual(generate([user(text)]),expected)
+            for earlier in ("i'm broke","no flirting","i'm 17","i'm drunk","no gifts","i work at a restaurant"):
+                self.assertNotIn("money",generate([user(earlier),user(text)]))
+            self.assertNotIn("money",generate([user(text)],["don't ask me to spend"]))
+        for other in ("how can i serve you dinner?", "she said how can i serve you", "how can i serve you? i'm broke"):
+            self.assertIsNone(service_reply([user(other)]))
