@@ -397,6 +397,9 @@ def conversational_route(message,context):
     # Explicit identity, factual, safety and help requests take precedence.
     if re.search(r"\b(?:suicid\w*|kill|hurt|abuse|emergency|overdose|medical|diagnos\w*|medication|consent|minor|underage|payment|refund|credit|password|account|human creator|actually human|actually you|real person|typing|consciousness|research|evidence|hypothesis|protocol|logical|logic|science|explain|calculate|summari[sz]e|translate|write|code|how (?:do|does|can|should|to)|what is|what are|why does|prove that)\b",text):return False
     from kishin_voice import SPACE, HURT, CHOICE, OPINION
+    from kishin_voice import specific_voice
+    if specific_voice(text) and len(text.split())<=36 and not multi_requirement(text):
+        return True
     if (CHOICE.search(text) or OPINION.search(text)) and len(text.split())<=40 and not multi_requirement(text):
         return True
     if SPACE.search(text) or HURT.search(text):
@@ -479,6 +482,11 @@ def conversational_reply(items,memory=None):
         examples = []
     if mode in ("neutral", "stop"):
         extra = ""
+    from kishin_voice import specific_voice, focused_issue, career_tower
+    focused = specific_voice(latest) or mode == "invited"
+    if focused:
+        examples = []
+        extra = ""
     turn_voice = voice_for(items)
     samples = short_examples(latest) if len(items)==1 and not experience_query(latest) else []
     sample_note = ""
@@ -488,8 +496,12 @@ def conversational_reply(items,memory=None):
     prompt=safety+"\n"+IDENTITY_RULES+"\n"+voice+"\nReference data: "+json.dumps(references,ensure_ascii=False)[:6500]+"\n"+turn_voice+sample_note
     # Match the customer history read so the first selected turn keeps both sides.
     context=items[-9:]
+    if focused:
+        prompt+="\nReply like a text. One or two short sentences, 30 words maximum. No intro or summary."
     draft,finish=model_completion(prompt,samples+context,120,min(0.8,max(0.45,float(settings.get("creativity",0.75)))))
-    issues=style_issues(draft,finish,latest)+repeated_opening(draft,context[:-1])
+    def check(reply, finish):
+        return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)))
+    issues=check(draft,finish)
     if not issues:return draft
     if len(calls)>=MODEL_ATTEMPT_LIMIT:
         raise ModelAllowanceExhausted("Free AI allowance exhausted before the reply could be reviewed.")
@@ -503,9 +515,20 @@ def conversational_reply(items,memory=None):
             "No advice, jokes, questions, labels, diagnosis, promises or invented personal experiences."
         )
         revised,reason=model_completion(retry,context,100,0.35)
+    elif focused:
+        retry=safety+"\n"+IDENTITY_RULES+"\n"+turn_voice+"\nGive only a new lowercase reply under 22 words. "+", ".join(issues)
+        revised,reason=model_completion(retry,context,100,0.35)
     else:
         revised,reason=model_completion(safety+"\n"+IDENTITY_RULES+"\n"+voice+"\n"+turn_voice+"\nRewrite the draft into a direct, natural reply to the original message. Do not explain your changes. Return only the reply.",[{"role":"user","content":json.dumps(packet,ensure_ascii=False)}],120,0.45)
-    if not style_issues(revised,reason,latest) and not repeated_opening(revised,context[:-1]):return revised
+    failures=check(revised,reason)
+    if not failures:return revised
+    print("Conversation review:", issues, failures, flush=True)
+    if mode in ("", "neutral") and career_tower(latest) and not (HURT.search(latest) or SPACE.search(latest)):
+        fallback="i’d read the tower as a shake-up at work. what’s already feeling shaky? it doesn’t mean you’re getting fired."
+        if not check(fallback,"stop"):return fallback
+    if mode=="invited" and focused_issue(mode,revised):
+        fallback="try that again with a please lol"
+        if not check(fallback,"stop"):return fallback
     raise RuntimeError("Conversation did not pass style checks; please retry")
 
 def multi_requirement(message):
@@ -554,6 +577,8 @@ def contextual_identity_reply(message, tone=""):
         instruction=EXPERIENCE_SYSTEM+"\n"+tone
         if attempt:instruction+="\nThe previous candidate failed verification. Respond without any first-person account of activities, feelings, routines or past events. Be specific to the user's message, acknowledge it, and answer honestly."
         draft,finish=model_completion(instruction,[{"role":"user","content":message}],160,0.45 if not attempt else 0.2)
+        from kishin_voice import focused_issue
+        if tone and focused_issue("discussion",draft):continue
         if finish in ("length","max_tokens") or len(draft.split())>55 or generic_assistant_language(draft) or obvious_experience_claim(draft) or identity_issue(draft) or personal_grounding_issue(draft):
             continue
         if len(calls)>=MODEL_ATTEMPT_LIMIT:break

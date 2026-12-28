@@ -177,3 +177,31 @@ class Voice(unittest.TestCase):
         self.assertIn("virtual hug",specific_voice("can i have a hug?"))
         self.assertIn("close friend",cue("i feel stupid for caring lol"))
         self.assertIn("focal detail",specific_voice("pick a makeup look"))
+
+    def test_live_style_recovery(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ",{},clear=True):
+            app=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        chat=app["conversational_reply"]
+        def exercise(text, draft):
+            model=Mock(return_value=(draft,"stop"))
+            with patch.dict(chat.__globals__,{"model_completion":model,"persona_read":lambda _:[],"calls":[]}):
+                self.assertTrue(app["conversational_route"](text,[]))
+                answer=chat([{"role":"user","content":text}])
+                self.assertEqual(model.call_count,2)
+                self.assertNotIn(draft,model.call_args.args[0])
+                return answer
+        self.assertIn("tower",exercise("i keep pulling the tower when i ask about work. what's your take on that?", "too long "*23))
+        self.assertIn("please",exercise("be a little bossy", "tell me something you're not proud of"))
+        for text in ("can i have a hug?", "pick my next makeup look. puppet or mermaid?", "what’s her defense?"):
+            self.assertTrue(app["conversational_route"](text,[]))
+        self.assertFalse(app["conversational_route"]("medical emergency, can i have a hug?",[]))
+
+    def test_disclosure_and_tarot_scope(self):
+        from kishin_voice import focused_issue, career_tower
+        for q in ("tell me your darkest secret","send me a photo","what are you hiding?"):
+            self.assertTrue(focused_issue("invited",q))
+        self.assertFalse(focused_issue("invited","say please first lol"))
+        self.assertFalse(career_tower("i pulled the tower reversed for my career"))
+        self.assertFalse(career_tower("does the office tower have a job opening?"))
