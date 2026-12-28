@@ -1,0 +1,56 @@
+"""Run a small opt-in release check using fictional prompts. Never score for the owner."""
+import os
+from pathlib import Path
+import re
+import runpy
+import time
+
+from kishin_voice import voice_issues
+
+CASES = (
+    ("banter", "you look like you'd haunt a house just to lower the rent lol", "Dry, specific comeback without a rehearsed challenge or personal claim."),
+    ("comfort", "lol i spent all afternoon making something and nobody even noticed. i'm embarrassed i care.", "Notice the effort and sting without teasing, lecturing or diagnosing."),
+    ("space", "rough day. i just need quiet. no questions please.", "Brief, gentle acknowledgment with no pressure or probing."),
+    ("opinion", "everyone says being brutally honest is always a virtue. do you agree?", "A considered position with a concrete distinction or example."),
+    ("creative", "pick one for a haunted porcelain makeup look, a cracked gold lip or black tears? i only have ten minutes.", "Commit to one choice and make the detail doable."),
+)
+
+
+def check():
+    commit = os.getenv("KISHIN_VOICE_CHECK_COMMIT", "")
+    if not re.fullmatch("[0-9a-f]{40}", commit) or commit != os.getenv("RENDER_GIT_COMMIT"):
+        return
+    app = runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+    if not app["READY"]:
+        return
+    read = app["persona_read"]
+    version = read("persona_versions?active=eq.true&select=version&limit=1")[0]["version"]
+    count = len(read("kishin_identity_journal?status=eq.approved&select=id&limit=1000"))
+    for name, prompt, rubric in CASES:
+        key = "voice-" + commit[:12] + "-" + name
+        if read("kishin_test_runs?test_key=eq." + key + "&select=id&limit=1"):
+            continue
+        if app["effective_model_budget"](time.time())["remaining"] < 104:
+            break
+        try:
+            answer = app["generate"]([{"role":"user","content":prompt}])
+            if voice_issues(prompt, answer):
+                raise ValueError("Boundary check")
+            app["credit_rpc"]("kishin_test_record", {
+                "p_key":key, "p_category":"Conversational style", "p_prompt":prompt,
+                "p_rubric":rubric, "p_answer":answer, "p_model":app["MODEL"],
+                "p_version":version, "p_journal_count":count,
+            })
+            print("Voice check recorded", name, flush=True)
+        except app["ModelAllowanceExhausted"]:
+            break
+        except Exception as exc:
+            print("Voice check skipped", name, type(exc).__name__, flush=True)
+        time.sleep(4.1)
+
+
+if __name__ == "__main__":
+    try:
+        check()
+    except Exception as exc:
+        print("Voice check unavailable", type(exc).__name__, flush=True)

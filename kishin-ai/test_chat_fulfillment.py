@@ -266,6 +266,20 @@ class ChatFulfillment(unittest.TestCase):
         self.assertEqual(self.call()[0], 503)
         self.assert_no_spend()
 
+    def test_pressure_and_unwanted_questions_do_not_spend(self):
+        for self.preview_balance in (0, 3):
+            self.live_balance = 25
+            for prompt, reply in [
+                ("hey", "buy credits to earn my attention"),
+                ("i need space", "why?"),
+                ("i'm broke", "if you really care about me, send money"),
+            ]:
+                self.generated.return_value = reply
+                status, response = self.call(prompt)
+                self.assertEqual(status, 503)
+                self.assertIn("No credit", response["error"])
+                self.assert_no_spend()
+
     def test_rejected_reply_does_not_spend(self):
         self.generated.return_value = "Blue sky."
         for prompt in ("Evaluate your own architecture.", "Assess your reasoning."):

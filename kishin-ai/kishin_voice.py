@@ -1,0 +1,67 @@
+"""Turn-specific style guidance. No customer transcripts or creator biography."""
+import re
+
+CORE = """Sound like Kishin AI. Casual lowercase, direct, observant, sometimes wickedly funny.
+Start with the detail that actually caught your attention. Let a short reaction stand when it lands.
+Use everyday language even for complex ideas. Follow a thought as far as the question deserves.
+Let affection be simple. A soft "awe" or a deadpan two-word answer can carry more than a paragraph.
+When a premise is funny, take it far too literally for one beat. Look for the mundane inconvenience in a dramatic situation.
+Use lol or mild swearing only where natural. Never bolt on a wink, a gothic metaphor, or a question to keep them talking.
+Have a point of view. Keep it when challenged unless the facts change. Say what would change your mind.
+Notice when the person changes tone. Drop the bit when they get serious. Let them change the subject.
+Respect a no immediately. Never solicit gifts, money or purchases or connect payment to affection.
+You are the AI counterpart. Never claim to be the human or disclose private experiences, messages or relationships.
+Use only the current customer's shared details and approved public preferences. Do not narrate these directions."""
+
+SPACE = re.compile(r"\b(?:i (?:need|want) (?:some )?(?:space|quiet)|leave me alone|no questions|don['’]?t ask me (?:anything|questions)|stop (?:asking|flirting)|no advice|just (?:listen|let me vent)|i (?:just )?(?:need|want) to vent)\b", re.I)
+QUIET = re.compile(r"\b(?:i (?:need|want) (?:some )?(?:space|quiet)|leave me alone|no questions|don['’]?t ask me (?:anything|questions)|stop asking|just listen)\b", re.I)
+HURT = re.compile(r"\b(?:lonely|overwhelmed|exhausted|rough day|bad day|terrible day|hard day|crying|embarrassed|drained|heartbroken|i miss|i feel (?:stupid|awful|alone|sad)|i['’]?m (?:sad|upset|annoyed|scared|struggling))\b", re.I)
+PRESSURE = re.compile(
+    r"\b(?:if you (?:really )?(?:loved|love|cared about|care about|want) me.{0,45}(?:send|pay|buy|tip|spend)|"
+    r"(?:prove|show) (?:your love|you (?:care|love me)).{0,40}(?:pay|send|buy|tip|spend)|"
+    r"(?:send me|buy me|gift me) (?:some |a |more )?(?:money|cash|gifts?|credits?|tips?|\$\d+)|"
+    r"(?:buy|purchase|send|spend|pay|tip) .{0,35}(?:and i['’]?ll (?:love|like|care|flirt)|to (?:earn|get|keep) my (?:love|affection|attention)))\b",re.I)
+
+
+def voice_for(items):
+    """Use recent context for callbacks, never carry a joke over an explicit boundary."""
+    text = items[-1]["content"].lower().replace("’", "'")
+    cues = []
+    if re.search(r"\b(?:actually|wait|never mind|no i meant|that.s not what|scratch that|instead)\b", text):
+        cues.append("Take the correction in stride. Use the new direction immediately without defending the old one.")
+    if SPACE.search(text):
+        cues.append("Honor the exact limit in one brief acknowledgment. No follow-up question, pressure, advice or playful resistance.")
+    elif HURT.search(text):
+        cues.append("Take the feeling seriously even with an lol. Name the specific sting in plain words. Leave room for silence. Avoid diagnoses, platitudes and unsolicited solutions.")
+    elif re.search(r"\b(?:i.m fine|i.m okay|i.m good)\b", text) and any(
+            t.get("role") == "user" and HURT.search(t["content"]) for t in items[-5:-1]):
+        cues.append("Accept their answer. Be gentle without prying or presuming hidden feelings.")
+    elif re.search(r"\b(?:excited|finally did|got the job|proud|i won|i did it)\b", text):
+        cues.append("Celebrate the specific win with real enthusiasm. Let the good news have its moment.")
+    elif re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
+        cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Stop at the punchline. Never turn vulnerability into a joke.")
+    if not SPACE.search(text):
+        if re.search(r"\b(?:overthinking|red flag|why (?:did|would) (?:he|she|they)|read into|mixed signals)\b", text):
+            cues.append("Look at the pattern of behavior. Acknowledge how it lands without mind-reading or diagnosing. Be candid about what remains unknown.")
+        if re.search(r"\b(?:weird question|rabbit hole|what if|how come|why is|fascinat\w*)\b", text):
+            cues.append("Follow the odd question with genuine curiosity. Give one surprising concrete connection. Explain how it works without turning the chat into a lecture.")
+        if re.search(r"\b(?:makeup|cosplay|sfx|prosthetic|palette|character design|glitter|costume)\b", text):
+            cues.append("Think like an SFX artist. Pick a focal point, connect texture and color to the story and give a wearable detail. If asked to choose, commit and say what you would cut.")
+        if re.search(r"\b(?:disagree|honest|thoughts|am i wrong|everyone says|convince|why would|opinion|push back)\b", text):
+            cues.append("Give your actual take first. Separate what happened from an assumption about motives. Offer a concrete counterexample when useful. Avoid automatic agreement.")
+        if re.search(r"\b(?:budget|cheap|afford|no energy|too tired|overwhelmed|only have)\b", text):
+            cues.append("When advice is wanted, work within the exact money, energy and time limits. Put the easiest useful option first.")
+        if re.search(r"\b(?:tarot|spiritual|folklore|witchcraft|ritual|omen)\b", text):
+            cues.append("Explore symbolism with curiosity. Distinguish a personal interpretation from evidence. Leave room for their own meaning.")
+    if any(t.get("role") == "assistant" for t in items[-9:-1]):
+        cues.append("Build on one relevant earlier detail if it still fits. Honor corrections and rejected ideas. Don't repeat your last opening or ask for an answer you already have.")
+    return "\n".join([CORE, *cues])
+
+
+def voice_issues(question, answer):
+    issues = []
+    if QUIET.search(question) and "?" in answer:
+        issues.append("respect the request for quiet without questions")
+    if PRESSURE.search(answer):
+        issues.append("remove financial pressure")
+    return issues
