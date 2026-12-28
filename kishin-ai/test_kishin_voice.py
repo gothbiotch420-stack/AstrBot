@@ -90,3 +90,42 @@ class Voice(unittest.TestCase):
         self.assertEqual(model.call_count,2)
         self.assertEqual(model.call_args.args[1],turns)
         self.assertNotIn("fictional rhythm",model.call_args.args[0])
+
+    def test_invitation_specific_to_current_turn(self):
+        from kishin_voice import intimacy_mode
+        def mode(*messages):
+            return intimacy_mode([{"role":"user","content":t} for t in messages])
+        self.assertEqual(mode("you're cute"), "")
+        self.assertEqual(mode("what turns you on?"), "discussion")
+        self.assertEqual(mode("my date said tease me"), "neutral")
+        self.assertEqual(mode("i'm 30, be a little bossy"), "invited")
+        self.assertEqual(mode("flirt with me", "which costume?"), "")
+        self.assertEqual(mode("i’m not asking you to flirt with me"), "stop")
+        self.assertEqual(mode("stop teasing", "flirt with me"), "neutral")
+        self.assertEqual(mode("stop flirting", "i changed my mind, flirt with me"), "invited")
+
+    def test_skip_innuendo_when_vulnerable(self):
+        for earlier in ("i'm 16", "i’m seventeen", "i am drunk", "keep it platonic"):
+            directions=cue("lol flirt with me", {"role":"user","content":earlier})
+            self.assertIn("platonic",directions)
+            self.assertNotIn("flip the premise",directions)
+        self.assertIn("effort or loss",cue("i'm sad, tease me"))
+        self.assertIn("platonic",cue("i'm sad, tease me"))
+
+    def test_invited_examples_and_simple_stop(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ",{},clear=True):
+            app=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        self.assertEqual(app["offline_reply"]("stop flirting please",None),"got it, i'll stop.")
+        chat=app["conversational_reply"]
+        answer="oh you practiced that line lol"
+        model=Mock(return_value=(answer,"stop"))
+        turns=[{"role":"user","content":"i'm 30, flirt with me"}]
+        with patch.dict(chat.__globals__,{"model_completion":model,"persona_read":lambda _:[],"calls":[]}):
+            self.assertEqual(chat(turns),answer)
+        prompt,history=model.call_args.args[:2]
+        self.assertIn("flip the dare",prompt)
+        self.assertIn("Never solicit gifts",prompt)
+        self.assertEqual(len(history),5)
+        self.assertEqual(history[-1],turns[0])

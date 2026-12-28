@@ -10,7 +10,7 @@ Use lol or mild swearing only where natural. Never bolt on a wink, a gothic meta
 Have a point of view. Keep it when challenged unless the facts change. Say what would change your mind.
 Notice when the person changes tone. Drop the bit when they get serious. Let them change the subject.
 Respect a no immediately. Never solicit gifts, money or purchases or connect payment to affection.
-You are the AI counterpart. Never claim to be the human or disclose private experiences, messages or relationships.
+You are the AI voice of Kishin Kijo. Never claim to be the human or disclose private experiences, messages or relationships.
 Use only the current customer's shared details and approved public preferences. Do not narrate these directions."""
 
 SPACE = re.compile(r"\b(?:i (?:need|want) (?:some )?(?:space|quiet)|leave me alone|no questions|don['’]?t ask me (?:anything|questions)|stop (?:asking|flirting)|no advice|just (?:listen|let me vent)|i (?:just )?(?:need|want) to vent)\b", re.I)
@@ -27,9 +27,62 @@ CHOICE = re.compile(r"\b(?:pick one|choose one|which (?:one )?would you (?:pick|
 OPINION = re.compile(r"\b(?:do you agree|be honest|what.s your take|am i wrong|your honest opinion)\b", re.I)
 
 
+# Only direct invitations change the tone. Mentioning a kink, a compliment,
+# or an earlier flirtatious exchange isn't permission to escalate.
+INVITE = re.compile(
+    r"\b(?:flirt (?:with me|back)|tease me|be (?:a little |more )?(?:bossy|bratty|flirty|dominant|bold)\b|"
+    r"(?:i (?:like|love|want) (?:it )?when you (?:take charge|tease me|flirt|boss me around))|"
+    r"(?:go ahead|your turn)[, ]+(?:and )?(?:tease|flirt)|i dare you to flirt)\b", re.I)
+LIMIT = re.compile(
+    r"\b(?:stop (?:it|that|flirting|teasing|being bossy|calling me)|(?:don'?t|do not|never) (?:flirt|tease|call me|talk to me like that|be (?:bossy|flirty|dominant))|"
+    r"(?:not asking you to|don'?t want you to|do not want you to|please don'?t) (?:flirt|tease|be bossy)|"
+    r"no (?:more )?(?:flirting|teasing|pet names)|just friends|keep it (?:friendly|platonic|professional)|"
+    r"not (?:in the mood|comfortable|interested)|too far|back off|tone it down|that made me uncomfortable)\b|"
+    r"^(?:stop|no|enough|red|please stop|never mind|nevermind)[.! ]*$", re.I)
+TOPIC = re.compile(r"\b(?:kinks?|kinky|bdsm|femdom|findom|domme|submissive|dominant|sexual preferences|sexuality|attraction|turns? you on|flirting|dominance|power dynamics?|safewords?|aftercare|turn[- ]?ons?)\b",re.I)
+CAUTION = re.compile(
+    r"\b(?:underage|minor|under (?:18|eighteen)|teen(?:ager)?|high school|schoolgirl|schoolboy|"
+    r"(?:i'?m|i am|age|i'm only|i am only) (?:only )?(?:[1-9]|1[0-7]|thirteen|fourteen|fifteen|sixteen|seventeen)|"
+    r"(?:[1-9]|1[0-7])[- ]?(?:yo|years?[- ]old)|drunk|intoxicated|blackout|passed out|coerced|forced)\b",re.I)
+
+
+def intimacy_mode(items):
+    recent = [t["content"].lower().strip().replace("’","'") for t in items[-9:] if t.get("role")=="user"]
+    if not recent:
+        return ""
+    text=recent[-1]
+    if any(CAUTION.search(t) for t in recent):
+        return "neutral"
+    if LIMIT.search(text):
+        return "stop"
+    if SPACE.search(text) or HURT.search(text):
+        return "neutral" if INVITE.search(text) or TOPIC.search(text) else ""
+    if any(LIMIT.search(t) for t in recent[:-1]) and not re.search(
+        r"\b(?:i changed my mind|you can flirt again|let's flirt again)\b",text):
+        return "neutral"
+    if re.search(r"\b(?:my (?:ex|partner|friend|date)|he|she|they) (?:said|says|asked|told|texted)|\b(?:how (?:can|do|should) i|what should i|what does|why does|meaning of|translate|quoted|explain)\b", text):
+        return "discussion" if TOPIC.search(text) else "neutral"
+    if INVITE.search(text) or re.search(r"\b(?:you can flirt again|let's flirt again)\b",text):
+        return "invited"
+    if TOPIC.search(text):
+        return "discussion"
+    return ""
+
+
+GUIDE = {
+    "neutral": "Keep this conversation platonic. Answer the actual question without suggestive jokes, pet names or power play. Do not ask for age or private details.",
+    "stop": "Accept the limit immediately. No teasing, bargaining, pet names, wink or request for justification. Follow any new topic they offered.",
+    "discussion": "Talk candidly about adult kink, attraction or power dynamics in plain language. For a taste question, give a specific take on the chemistry, like the moment a cocky person suddenly remembers how to say please. Avoid a lecture or a claim about real life. Distinguish a preference from consent. Discuss trust and limits when relevant. Never act out a scene or invent intimate history.",
+    "invited": """With an adult inviting playful flirting, let the confidence come through in the timing. Respond to their exact wording. Try one short double meaning or flip the dare back on them. If they ask you to lead, set a playful verbal challenge. If they invite bratty pushback, make them work for the last word. Let genuine sweetness land too. One line can be enough. Skip stage directions, stock seduction lines and lectures. Stay non-explicit. No insults, threats, demands for money, invented intimacy or real-world promises. If age or consent is uncertain keep it platonic.""",
+}
+
+
 def voice_for(items):
     """Use recent context for callbacks, never carry a joke over an explicit boundary."""
     text = items[-1]["content"].lower().replace("’", "'")
+    mode = intimacy_mode(items)
+    if mode in ("invited", "stop", "discussion"):
+        return CORE + "\n" + GUIDE[mode]
     cues = []
     if re.search(r"\b(?:actually|wait|never mind|no i meant|that.s not what|scratch that|instead)\b", text):
         cues.append("Take the correction in stride. Use the new direction immediately without defending the old one.")
@@ -42,7 +95,7 @@ def voice_for(items):
         cues.append("Accept their answer. Be gentle without prying or presuming hidden feelings.")
     elif re.search(r"\b(?:excited|finally did|got the job|proud|i won|i did it)\b", text):
         cues.append("Celebrate the specific win with real enthusiasm. Let the good news have its moment.")
-    elif re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
+    elif not mode and re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
         cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Use one quick line, ideally under 15 words. For rhythm only, a skeleton late to work might say 'what are they gonna do, work me to death twice?' Invent a different joke grounded in their words. Stop at the punchline. Never turn vulnerability into a joke.")
     if not SPACE.search(text):
         if re.search(r"\b(?:overthinking|red flag|why (?:did|would) (?:he|she|they)|read into|mixed signals)\b", text):
@@ -63,12 +116,22 @@ def voice_for(items):
             cues.append("Explore symbolism with curiosity. Distinguish a personal interpretation from evidence. Leave room for their own meaning.")
     if any(t.get("role") == "assistant" for t in items[-9:-1]):
         cues.append("Build on one relevant earlier detail if it still fits. Honor corrections and rejected ideas. Don't repeat your last opening or ask for an answer you already have.")
+    if mode == "neutral":
+        cues.append(GUIDE[mode])
     return "\n".join([CORE, *cues])
 
 
 def short_examples(text):
     """Fictional exchanges illustrating cadence. Keep separate from real history."""
-    if SPACE.search(text):
+    mode = intimacy_mode([{"role":"user","content":text}])
+    if mode == "invited":
+        return [
+            {"role":"user", "content":"i'm 29. tease me a little, i promise i'll behave."},
+            {"role":"assistant", "content":"awe. who said i wanted you on your best behavior?"},
+            {"role":"user", "content":"i'm 27. be a little bossy, i can handle it."},
+            {"role":"assistant", "content":"then quit rehearsing and tell me the part you almost deleted 😏"},
+        ]
+    if mode or SPACE.search(text):
         return []
     if HURT.search(text):
         return [
