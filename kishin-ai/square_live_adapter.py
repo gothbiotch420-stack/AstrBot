@@ -1,4 +1,4 @@
-"""Server-only Square production transport. Not connected to public checkout."""
+"""Server-only Square production transport."""
 
 import json
 import os
@@ -15,6 +15,8 @@ PILOT_CREDITS = 25
 WALLET_APPROVALS = {
     "apple_pay": "KISHIN_APPLE_PAY_APPROVED",
     "cash_app": "KISHIN_CASH_APP_PAY_APPROVED",
+    "card": "KISHIN_CARD_APPROVED",
+    "google_pay": "KISHIN_GOOGLE_PAY_APPROVED",
 }
 
 
@@ -86,6 +88,20 @@ def pilot_order(uid):
         return None
 
 
+def definite_decline(code, data):
+    """Only trust direct, explicit Square rejections without a payment object."""
+    if code not in (400, 402) or not isinstance(data, dict) or data.get("payment") is not None:
+        return False
+    errors = data.get("errors")
+    return isinstance(errors, list) and bool(errors) and all(
+        isinstance(error, dict) and error.get("code") in (
+            "CARD_DECLINED", "GENERIC_DECLINE", "CVV_FAILURE", "ADDRESS_VERIFICATION_FAILURE",
+            "INSUFFICIENT_FUNDS", "CARD_EXPIRED", "CARD_DECLINED_VERIFICATION_REQUIRED",
+            "INVALID_EXPIRATION", "INVALID_CARD", "INVALID_CARD_DATA",
+        ) for error in errors
+    )
+
+
 def request(path, method="GET", body=None, *, pilot_user_id=None, wallet_method=None):
     """Use only the production payment and location endpoints needed by checkout.
 
@@ -143,6 +159,13 @@ def request(path, method="GET", body=None, *, pilot_user_id=None, wallet_method=
     except urllib.error.HTTPError as exc:
         # Never log URLs, provider response bodies, identifiers or tokens.
         print("Square API", method, path.split("/")[2], exc.code, flush=True)
+        if charge and exc.code in (400, 402):
+            try:
+                rejection = json.loads(exc.read(65536))
+            except (ValueError, OSError, AttributeError):
+                rejection = None
+            if definite_decline(exc.code, rejection):
+                return {"declined": True}
         raise
     if not isinstance(result, dict) or result.get("errors"):
         raise RuntimeError("Square payment request was not verified")

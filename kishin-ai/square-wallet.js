@@ -40,6 +40,11 @@
       this.elements.cash.hidden = !(this.config.wallet_methods || []).includes('cash_app');
       this.elements.apple.disabled = this.elements.apple.hidden || this.busy || !this.apple || !this.config.enabled || pending?.phase === 'submitted';
       this.elements.cash.inert = this.elements.cash.hidden || this.busy || !this.config.enabled || pending?.phase === 'submitted';
+      const locked = this.busy || !this.config.enabled || pending?.phase === 'submitted';
+      this.elements.cardArea.hidden = !this.card || !this.config.wallet_methods?.includes('card');
+      this.elements.cardPay.disabled = locked || this.elements.cardArea.hidden;
+      this.elements.google.hidden = !this.google || !this.config.wallet_methods?.includes('google_pay');
+      this.elements.google.inert = locked || this.elements.google.hidden;
       this.elements.package.disabled = this.busy || !!pending || !!this.storage.getItem('kishinPayPalPending:' + account.user) || !!this.storage.getItem('kishinLiveRequest');
     }
     presentPending() {
@@ -79,14 +84,40 @@
     }
     async reset() {
       this.epoch++;
-      for (const wallet of [this.cash, this.apple]) {
+      for (const wallet of [this.cash, this.apple, this.card, this.google]) {
         if (wallet) { try { await wallet.destroy(); } catch (_) {} }
       }
-      this.cash = this.apple = this.payments = null;
+      this.cash = this.apple = this.card = this.google = this.payments = null;
+      this.elements.cardPay.onclick = this.elements.google.onclick = null;
+      this.elements.cardFields.replaceChildren();
+      this.elements.google.replaceChildren();
       this.widgetUser = null;
       this.elements.apple.onclick = null;
       this.elements.cash.replaceChildren();
       this.render();
+    }
+    async tokenizeMethod(context, method) {
+      if (this.busy) return;
+      try {
+        this.guard(context);
+        if (!this.config.wallet_methods?.includes(method)) throw Error('Payment method unavailable.');
+        this.busy = true;
+        this.activeMethod = method;
+        this.render();
+        const result = method === 'card'
+          ? await this.card.tokenize({amount: prices[context.credits], currencyCode: 'USD', intent: 'CHARGE',
+              customerInitiated: true, sellerKeyedIn: false, billingContact: {}})
+          : await this.google.tokenize();
+        if (result?.status !== 'OK') {
+          this.message(method === 'card' ? 'Check your card details. No payment was submitted.' : 'Google Pay was not completed.');
+          return;
+        }
+        await this.submit(result, context, method);
+      } catch (_) {
+        this.message(this.pending(context.user)?.phase === 'submitted'
+          ? 'Check your existing payment before trying again.'
+          : 'Check your account, payment details and final-sale acknowledgment. No payment was submitted.');
+      } finally { this.busy = false; this.activeMethod = null; this.render(); }
     }
     async load() {
       if (this.busy) return;
@@ -113,7 +144,7 @@
         this.config = await this.api('live_square_status');
         this.guard(context);
         if (!this.config.application_id || this.config.application_id.startsWith('sandbox-') || !this.config.location_id ||
-            !(this.config.wallet_methods || []).some(method => ['apple_pay', 'cash_app'].includes(method)))
+            !(this.config.wallet_methods || []).some(method => ['apple_pay', 'cash_app', 'card', 'google_pay'].includes(method)))
           throw Error('Payment methods are unavailable.');
         const previous = this.pending(context.user);
         context.request_id = this.config.pilot_order_id ||
@@ -126,6 +157,24 @@
         const request = () => this.payments.paymentRequest({countryCode: 'US', currencyCode: 'USD', requestBillingContact: true,
           total: {amount: prices[credits], label: 'KISHIN AI message credits'}});
         const notes = [];
+        if (this.config.wallet_methods.includes('card')) try {
+          const card = await this.payments.card();
+          this.guard(context);
+          this.elements.cardArea.hidden = false;
+          await card.attach('#' + this.elements.cardFields.id);
+          this.guard(context);
+          this.card = card;
+          this.elements.cardPay.onclick = () => this.tokenizeMethod(context, 'card');
+        } catch (_) { notes.push('Card entry is unavailable.'); }
+        if (this.config.wallet_methods.includes('google_pay')) try {
+          const google = await this.payments.googlePay(request());
+          this.guard(context);
+          this.elements.google.hidden = false;
+          await google.attach('#' + this.elements.google.id);
+          this.guard(context);
+          this.google = google;
+          this.elements.google.onclick = () => this.tokenizeMethod(context, 'google_pay');
+        } catch (_) { notes.push('Google Pay is unavailable on this device.'); }
         if (this.config.wallet_methods.includes('cash_app')) try {
           this.cash = await this.payments.cashAppPay(request(), {redirectURL: this.origin + '/?square_return=' + context.request_id, referenceId: context.request_id});
           this.guard(context);
@@ -189,11 +238,13 @@
         submitted = true;
         const response = await this.api('live_square_pay', {request_id: context.request_id, credits: context.credits,
           source: result.token, wallet_method: method, verification_token: verification?.token, final_sale_ack: true, policy_version: '2026-12-11-final-sale'});
-        if (response.order === context.request_id && response.capacity_full === true) {
+        const declined = response.retry_allowed === true && response.payment_status === 'failed';
+        if (response.order === context.request_id && (response.capacity_full === true || declined)) {
           this.storage.removeItem(this.key(context.user));
           if (this.getAccount().user === context.user && context.epoch === this.epoch) {
             await this.reset();
-            this.message('Credit sales are temporarily paused. No charge was made. Please try again later.');
+            this.clearReturn?.();
+            this.message(declined ? 'Square declined this payment. No credits were purchased. Please try another payment method.' : 'Credit sales are temporarily paused. No charge was made. Check for unused credits or pending payments, or try again later.');
           }
           return;
         }

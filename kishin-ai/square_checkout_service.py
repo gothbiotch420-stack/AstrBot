@@ -224,6 +224,10 @@ def pay(
             wallet_method=wallet_method,
             **({"pilot_user_id": uid} if pilot is not None else {}),
         )
+        if created == {"declined": True}:
+            if rpc("kishin_square_declined", {"p_user": uid, "p_request": request_id}) is not True:
+                raise RuntimeError("Unable to record Square payment status")
+            return {"order": request_id, "payment_status": "failed", "retry_allowed": True}
         payment = created.get("payment")
         ident = payment.get("id") if isinstance(payment, dict) else None
         if not isinstance(ident, str) or not re.fullmatch(
@@ -447,6 +451,8 @@ def recover(uid, request_id, row, rpc):
     ):
         raise ValueError("Square recovery order mismatch")
     ident, location_id = row.get("provider_order_id"), row.get("provider_location_id")
+    if ident is None and row.get("unpaid_terminal_status") == "square_declined":
+        return {"order": request_id, "payment_status": "failed", "retry_allowed": True}
     if ident is None:
         raise RuntimeError(
             "Payment outcome is not yet known. Check again later before making another purchase."

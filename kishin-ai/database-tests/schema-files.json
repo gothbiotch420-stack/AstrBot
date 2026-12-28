@@ -21,5 +21,6 @@
   "../supabase/migrations/20261216045338_kishin_legacy_refund_receipts.sql",
   "../supabase/migrations/20261217213425_kishin_chat_retry_receipts.sql",
   "../supabase/migrations/20261226042000_kishin_limited_launch.sql",
-  "../supabase/migrations/20261227202500_kishin_paid_capacity.sql"
+  "../supabase/migrations/20261227202500_kishin_paid_capacity.sql",
+  "../supabase/migrations/20261228021500_kishin_shared_capacity.sql"
 ]

@@ -11,7 +11,7 @@ function fixture() {
   const context = {account: {token: 'fixture-session', user: 'customer-a'}, credits: 25, consent: true};
   const values = new Map();
   const storage = {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
-  const elements = Object.fromEntries(['root','load','recover','cancel','apple','cash','package','status'].map(key => [key, {id: 'fixture-' + key, hidden: false, disabled: false, textContent: '', replaceChildren() {}}]));
+  const elements = Object.fromEntries(['root','load','recover','cancel','apple','cash','cardArea','cardFields','cardPay','google','package','status'].map(key => [key, {id: 'fixture-' + key, hidden: false, disabled: false, textContent: '', replaceChildren() {}}]));
   const calls = [];
   const cash = {listener: null, addEventListener(name, callback) {assert.equal(name, 'ontokenization'); this.listener = callback;}, async attach() {}, async destroy() {}};
   const apple = {async tokenize() {calls.push({action: 'tokenize'}); return {status: 'OK', token: 'fixture-payment-token', details: {billing: {}}};}, async destroy() {}};
@@ -312,3 +312,35 @@ test('capacity refusal clears only the rejected purchase without reporting settl
   assert.match(f.elements.status.textContent, /No charge/);
   assert.equal(f.settled, 0);
 });
+
+for (const [method, api, button] of [['card','card','cardPay'],['google_pay','googlePay','google']]) {
+  test(method+' sends one token and no raw billing or card information', async()=>{
+    const f=fixture(); f.methods=[method];
+    let details, attached, destroyed=false;
+    f.payments[api]=async request=>{
+      if(method==='google_pay')assert.equal(request.total.amount,'4.99');
+      return {async attach(id){attached=id;},async destroy(){destroyed=true;},
+        async tokenize(d){details=d;return {status:'OK',token:'transient',details:{billing:{name:'private'}}};}};
+    };
+    await f.wallet.load();
+    assert.equal(attached, '#fixture-'+(method==='card'?'cardFields':'google'));
+    const click=f.elements[button].onclick;
+    await Promise.all([click(),click()]);
+    if(method==='card')assert.deepEqual(details,{amount:'4.99',currencyCode:'USD',intent:'CHARGE',customerInitiated:true,sellerKeyedIn:false,billingContact:{}});
+    const submissions=f.calls.filter(c=>c.action==='live_square_pay');
+    assert.equal(submissions.length,1);
+    assert.equal(submissions[0].data.wallet_method,method);
+    assert.equal(submissions[0].data.source,'transient');
+    assert.ok(!JSON.stringify(submissions).includes('private'));
+    assert.equal(f.values.size,0);
+    assert.ok(destroyed);
+  });
+  test(method+' rejects revoked consent and failed tokenization without submitting',async()=>{
+    const f=fixture(); f.methods=[method];let count=0;
+    f.payments[api]=async()=>({async attach(){},async tokenize(){count++;return {status:'ERROR'};}});
+    await f.wallet.load();
+    f.context.consent=false;await f.elements[button].onclick();assert.equal(count,0);
+    f.context.consent=true;await f.elements[button].onclick();assert.equal(count,1);
+    assert.equal(f.calls.filter(c=>c.action==='live_square_pay').length,0);
+  });
+}

@@ -161,9 +161,23 @@ class SquareFlow(unittest.TestCase):
         self.rpc.assert_not_called()
         self.request.assert_not_called()
 
+    def test_decline_requires_definite_rejection(self):
+        data = {"errors": [{"code": "CARD_DECLINED"}]}
+        self.assertTrue(provider.definite_decline(400, data))
+        self.assertFalse(provider.definite_decline(500, data))
+        self.assertFalse(provider.definite_decline(400, {**data, "payment": {"id": "UNKNOWN"}}))
+        self.assertFalse(provider.definite_decline(400, {"errors": [{"code": "UNKNOWN"}]}))
+        self.assertFalse(provider.definite_decline(400, {"errors": []}))
+        self.request.side_effect = lambda path, *a, **kw: (
+            {"declined": True} if path == "/v2/payments" else self.transport(path,*a,**kw))
+        self.rpc.side_effect = lambda name, args: True if name == "kishin_square_declined" else self.ledger(name,args)
+        with patch.dict(os.environ, {"KISHIN_CARD_APPROVED":"yes"}):
+            self.assertTrue(self.pay(wallet_method="card")["retry_allowed"])
+        self.assertNotIn("kishin_live_settle", self.operations)
+
     def test_unapproved_wallet_never_reserves_or_charges(self):
         with patch.dict(os.environ, {"KISHIN_CASH_APP_PAY_APPROVED": "no"}):
-            for method in ("cash_app", "paypal", None, {}):
+            for method in ("card", "google_pay", "cash_app", "paypal", None, {}):
                 with self.subTest(method=method), self.assertRaises(RuntimeError):
                     self.pay(wallet_method=method)
             self.rpc.assert_not_called()

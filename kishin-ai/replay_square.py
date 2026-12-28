@@ -39,6 +39,12 @@ class Replay(unittest.TestCase):
     def test_cash_app_lost_response(self):
         self.replay_lost_response("cash_app")
 
+    def test_card_lost_response(self):
+        self.replay_lost_response("card")
+
+    def test_google_pay_lost_response(self):
+        self.replay_lost_response("google_pay")
+
     def replay_lost_response(self, method):
         directory = Path(__file__).resolve().parent / "database-tests"
         with subprocess.Popen(["node", "replay.mjs"], cwd=directory, stdin=subprocess.PIPE,
@@ -49,6 +55,10 @@ class Replay(unittest.TestCase):
             flow = fixtures.SquareFlow()
             self.addCleanup(flow.doCleanups)
             flow.setUp()
+            if method in ("card", "google_pay"):
+                import os
+                os.environ[fixtures.provider.WALLET_APPROVALS[method]] = "yes"
+                flow.payment["source_type"] = "CARD"
             webhook = http.WebhookHTTP()
             webhook.setUp()
             webhook.ns.update(persona_read=self.lookup, credit_rpc=self.rpc)

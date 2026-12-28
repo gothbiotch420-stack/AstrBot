@@ -825,6 +825,13 @@ class Preview(BaseHTTPRequestHandler):
         pass
     def reply(self,status,body,kind="text/html; charset=utf-8",challenge=False,cookie=None,download=False):
         self.send_response(status)
+        if kind.startswith("text/html") and b'id="liveSquareMethods"' in body and urlsplit(self.path).path == "/":
+            nonce = secrets.token_urlsafe(24)
+            body = body.replace(b"<script>", f'<script nonce="{nonce}">'.encode())
+            self.send_header("Content-Security-Policy",
+                f"script-src 'self' 'nonce-{nonce}' https://web.squarecdn.com https://pay.google.com https://*.squarecdn.com https://*.squareup.com https://*.cash.app https://applepay.cdn-apple.com; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'self' https:; "
+                "connect-src 'self' https://*.squarecdn.com https://*.squareup.com https://*.cash.app https://cash.app https://pay.google.com https://*.googleapis.com https://*.apple.com https://o160250.ingest.sentry.io")
         self.send_header("Content-Type",kind)
         self.send_header("Content-Length",str(len(body)))
         self.send_header("Cache-Control","no-store")
@@ -1724,7 +1731,7 @@ class Preview(BaseHTTPRequestHandler):
                     try:
                         from paid_capacity import paid_customer
 
-                        scope = paid_customer.set(uid if preview_balance < 1 and live_balance > 0 else None)
+                        scope = paid_customer.set(uid if live_balance > 0 else None)
                         try:
                             response = generate([*reversed(history), {"role": "user", "content": msg}], memory)
                         finally:
