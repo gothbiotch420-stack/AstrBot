@@ -36,7 +36,7 @@ def voice_for(items):
     if SPACE.search(text):
         cues.append("Honor the exact limit in one brief acknowledgment. No follow-up question, pressure, advice or playful resistance.")
     elif HURT.search(text):
-        cues.append("Take the feeling seriously even with an lol. Respond to the effort or loss they described. Use their concrete words. Skip poetic labels and tag questions like huh or right. For rhythm only, if someone apologizes for missing a pet, 'of course you miss her. she was part of your whole routine.' Use a fresh sentence about their own situation. Avoid diagnoses, platitudes and unsolicited solutions.")
+        cues.append("Take the feeling seriously even with an lol. Respond to the effort or loss they described. Use one concrete detail from their message. Give them permission to care about it. Two brief sentences, no question or generic label. Avoid diagnoses, platitudes and unsolicited solutions.")
     elif re.search(r"\b(?:i.m fine|i.m okay|i.m good)\b", text) and any(
             t.get("role") == "user" and HURT.search(t["content"]) for t in items[-5:-1]):
         cues.append("Accept their answer. Be gentle without prying or presuming hidden feelings.")
@@ -74,8 +74,8 @@ def short_examples(text):
         return [
             {"role":"user","content":"i feel dumb for being upset they forgot my birthday lol"},
             {"role":"assistant","content":"awe, you wanted them to remember without having to remind them. that’s a pretty normal thing to want."},
-            {"role":"user","content":"i spent hours doing my hair and all he noticed was the mess"},
-            {"role":"assistant","content":"oh that would piss me off. he noticed the sink but couldn’t say one thing about your hair?"},
+            {"role":"user","content":"i feel stupid for getting my hopes up about a job"},
+            {"role":"assistant","content":"you were excited about something you wanted. why would that be stupid?"},
         ]
     if OPINION.search(text):
         return [

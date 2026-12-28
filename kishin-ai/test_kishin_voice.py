@@ -75,3 +75,18 @@ class Voice(unittest.TestCase):
         for _,prompt,_ in check_voice.CASES:
             self.assertTrue(app["conversational_route"](prompt,[]),prompt)
         self.assertFalse(app["conversational_route"]("be honest, explain the evidence for this claim",[]))
+
+    def test_failed_comfort_draft_uses_only_actual_history_on_retry(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ",{},clear=True):
+            app=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        answer = "you spent all afternoon on it. of course you wanted someone to notice."
+        model=Mock(side_effect=[("that's kinda sad.", "stop"), (answer,"stop")])
+        chat=app["conversational_reply"]
+        turns=[{"role":"user","content":check_voice.CASES[1][1]}]
+        with patch.dict(chat.__globals__,{"model_completion":model,"persona_read":lambda _:[],"calls":[]}):
+            self.assertEqual(chat(turns),answer)
+        self.assertEqual(model.call_count,2)
+        self.assertEqual(model.call_args.args[1],turns)
+        self.assertNotIn("fictional rhythm",model.call_args.args[0])

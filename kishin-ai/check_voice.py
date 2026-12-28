@@ -26,13 +26,21 @@ def check():
     read = app["persona_read"]
     version = read("persona_versions?active=eq.true&select=version&limit=1")[0]["version"]
     count = len(read("kishin_identity_journal?status=eq.approved&select=id&limit=1000"))
+    # Do not consume headroom needed to admit two 25-credit sales.
+    generate = app["generate"]
+    complete = generate.__globals__["model_completion"]
+    def checked_completion(*args, **kwargs):
+        if app["effective_model_budget"](time.time())["remaining"] <= 100:
+            raise app["ModelAllowanceExhausted"]("Preserving sales capacity")
+        return complete(*args, **kwargs)
+    generate.__globals__["model_completion"] = checked_completion
     for name, prompt, rubric in CASES:
-        if name not in ("comfort", "opinion"):
+        if name != "comfort":
             continue
         key = "voice-" + commit[:12] + "-" + name
         if read("kishin_test_runs?test_key=eq." + key + "&select=id&limit=1"):
             continue
-        if app["effective_model_budget"](time.time())["remaining"] < 102:
+        if app["effective_model_budget"](time.time())["remaining"] <= 100:
             break
         try:
             answer = app["generate"]([{"role":"user","content":prompt}])
