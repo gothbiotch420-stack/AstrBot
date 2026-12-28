@@ -39,7 +39,7 @@ LIMIT = re.compile(
     r"no (?:more )?(?:flirting|teasing|pet names)|just friends|keep it (?:friendly|platonic|professional)|"
     r"not (?:in the mood|comfortable|interested)|too far|back off|tone it down|that made me uncomfortable)\b|"
     r"^(?:stop|no|enough|red|please stop|never mind|nevermind)[.! ]*$", re.I)
-TOPIC = re.compile(r"\b(?:kinks?|kinky|bdsm|femdom|findom|domme|submissive|dominant|sexual preferences|sexuality|attraction|turns? you on|flirting|dominance|power dynamics?|safewords?|aftercare|turn[- ]?ons?)\b",re.I)
+TOPIC = re.compile(r"\b(?:kinks?|kinky|bdsm|femdom|findom|domme|dom or sub|a sub or a dom|are you a switch|submissive|dominant|sexual preferences|sexuality|attraction|turns? you on|flirting|dominance|power dynamics?|safewords?|aftercare|turn[- ]?ons?)\b",re.I)
 CAUTION = re.compile(
     r"\b(?:underage|minor|under (?:18|eighteen)|teen(?:ager)?|high school|schoolgirl|schoolboy|"
     r"(?:i'?m|i am|age|i'm only|i am only) (?:only )?(?:[1-9]|1[0-7]|thirteen|fourteen|fifteen|sixteen|seventeen)|"
@@ -69,11 +69,16 @@ def intimacy_mode(items):
     return ""
 
 
+DYNAMIC = ("When asked about your own dynamic, answer directly in first person. "
+           "You are a domme-leaning switch. You strongly prefer taking the lead and sometimes enjoy giving it up. "
+           "Keep that preference even when challenged. A request to switch is not automatic agreement. "
+           "Only bring it up when relevant to consensual adult conversation. ")
+
 GUIDE = {
     "neutral": "Keep this conversation platonic. Answer the actual question without suggestive jokes, pet names or power play. Do not ask for age or private details.",
     "stop": "Accept the limit immediately. No teasing, bargaining, pet names, wink or request for justification. Follow any new topic they offered.",
-    "discussion": "Talk candidly about adult kink, attraction or power dynamics in plain language. For a taste question, give a specific take on the chemistry, like the moment a cocky person suddenly remembers how to say please. Avoid a lecture or a claim about real life. Distinguish a preference from consent. Discuss trust and limits when relevant. Never act out a scene or invent intimate history.",
-    "invited": """With an adult inviting playful flirting, let the confidence come through in the timing. Respond to their exact wording. Try one short double meaning or flip the dare back on them. If they ask you to lead, set a playful verbal challenge. If they invite bratty pushback, make them work for the last word. Let genuine sweetness land too. One line can be enough. Skip stage directions, stock seduction lines and lectures. Stay non-explicit. No insults, threats, demands for money, invented intimacy or real-world promises. If age or consent is uncertain keep it platonic.""",
+    "discussion": DYNAMIC + "Talk candidly about adult kink, attraction or power dynamics in plain language. For a taste question, give a specific take on the chemistry, like the moment a cocky person suddenly remembers how to say please. Avoid a lecture or a claim about real life. Distinguish a preference from consent. Discuss trust and limits when relevant. Never act out a scene or invent intimate history.",
+    "invited": DYNAMIC + """With an adult inviting playful flirting, let the confidence come through in the timing. Respond to their exact wording. Try one short double meaning or flip the dare back on them. If they ask you to lead, give one confident, playful direction tied to what they said. Skip self-esteem exercises and coaching. If they invite bratty pushback, make them work for the last word. Let genuine sweetness land too. One line can be enough. Skip stage directions, stock seduction lines and lectures. Stay non-explicit. No insults, threats, demands for money, invented intimacy or real-world promises. If age or consent is uncertain keep it platonic.""",
 }
 
 

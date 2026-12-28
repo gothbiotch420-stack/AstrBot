@@ -147,3 +147,20 @@ class Voice(unittest.TestCase):
             self.assertNotIn("money",generate([user(text)],["don't ask me to spend"]))
         for other in ("how can i serve you dinner?", "she said how can i serve you", "how can i serve you? i'm broke"):
             self.assertIsNone(service_reply([user(other)]))
+
+    def test_dynamic_across_chat_and_personal_preferences(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ",{},clear=True):
+            app=runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        generate=app["generate"]
+        identity=Mock(return_value="test")
+        question="do you ever like being submissive?"
+        with patch.dict(generate.__globals__,{"moderation":lambda:{"global":False},
+                "contextual_identity_reply":identity, "calls":[]}):
+            generate([{"role":"user","content":question}])
+        self.assertIn("domme-leaning switch",identity.call_args.args[1])
+        for q in ("are you a switch?", "are you a domme or a sub?", "be bossy"):
+            self.assertIn("domme-leaning switch",cue(q))
+        for q in ("switch my coffee order", "stop flirting", "i'm 17, are you a switch?"):
+            self.assertNotIn("domme-leaning switch",cue(q))
