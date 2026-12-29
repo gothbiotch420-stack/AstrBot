@@ -661,7 +661,7 @@ def offline_reply(message, memory):
         or approved_preference_reply(message)
     )
 
-def generate(items, memory=None, reflection=False, exploration=False, research=False, review_stage=None, reserved=False):
+def generate(items, memory=None, reflection=False, exploration=False, research=False, review_stage=None, reserved=False, owner_chat=False):
     if moderation()["global"]:raise RuntimeError("AI is paused by the owner")
     special = bool(reflection or exploration or research or review_stage)
     latest = str(items[-1].get("content", ""))
@@ -676,7 +676,7 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
         if len(calls) >= MODEL_ATTEMPT_LIMIT:
             raise ModelAllowanceExhausted("Free AI allowance exhausted.")
         wait = ceil(4 - (now - calls[-1])) if calls else 0
-        if wait > 0:
+        if wait > 0 and not owner_chat:
             raise ModelAllowanceExhausted("Please wait briefly before sending another message.", retry_after_seconds=wait)
         calls.append(now)
     if not special and contextual_experience_query(latest):
@@ -1494,7 +1494,7 @@ class Preview(BaseHTTPRequestHandler):
             if a=="examples_test":
                 msg=d.get("message","")
                 if not isinstance(msg,str) or not 1<=len(msg.strip())<=1000:return self.js(400,{"error":"Enter a test message"})
-                return self.js(200,{"reply":generate([{"role":"user","content":msg.strip()}])})
+                return self.js(200,{"reply":generate([{"role":"user","content":msg.strip()}], owner_chat=True)})
             if a=="persona_get":
                 rows=persona_read("persona_versions?select=version,instructions,creativity,active,editor_managed,created_at&order=version.desc&limit=30")
                 active=next((r for r in rows if r["active"]),{})
@@ -1998,14 +1998,29 @@ class Preview(BaseHTTPRequestHandler):
         try:
             size=int(self.headers.get("Content-Length","0"))
             if not 0<size<=16000:raise ValueError()
-            items=json.loads(self.rfile.read(size))["messages"]
+            payload=json.loads(self.rfile.read(size))
+            items=payload["messages"]
+            mode=payload.get("mode","live")
+            if mode not in ("live","device"):raise ValueError()
             if not isinstance(items,list) or not 1<=len(items)<=9:raise ValueError()
             for m in items:
                 if m["role"] not in ("user","assistant") or not isinstance(m["content"],str) or not 1<=len(m["content"])<=1500:raise ValueError()
             if items[-1]["role"]!="user":raise ValueError()
             items=[{"role":m["role"],"content":m["content"]} for m in items]
         except Exception:return self.js(400,{"error":"Invalid message"})
-        try:return self.js(200,{"reply":generate(items)})
+        if mode == "device":
+            from kishin_voice import voice_for, cadence, dialogue_hint, intimacy_mode, service_reply, direct_preference
+            text = items[-1]["content"]
+            fixed = service_reply(items, None) or offline_reply(text, None) or direct_preference(items)
+            if fixed is not None:
+                return self.js(200, {"reply": fixed})
+            tone = intimacy_mode(items)
+            guidance = "\n".join(filter(None, (
+                voice_for(items), cadence(text, tone), dialogue_hint(text, tone),
+                "Respond to the last user message in one short casual text. Keep it non-explicit. Never invent personal experiences."
+            )))
+            return self.js(200, {"guidance": guidance})
+        try:return self.js(200,{"reply":generate(items, owner_chat=True)})
         except urllib.error.HTTPError as e:return self.js(503,{"error":"AI provider returned HTTP "+str(e.code)+". No paid fallback."})
         except RuntimeError as e:return self.js(503,{"error":str(e)})
         except Exception:return self.js(503,{"error":"AI connection failed. No paid fallback."})
