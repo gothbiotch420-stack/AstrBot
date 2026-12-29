@@ -287,3 +287,32 @@ class Voice(unittest.TestCase):
             self.assertIn("approved persona",model.call_args_list[1].args[0])
         self.assertIsNone(preference_fallback(q,"neutral"))
         self.assertIsNone(preference_fallback("do you ever switch? tell me about your ex","discussion"))
+
+    def test_understated_disappointment(self):
+        q = "i spent hours on the details and nobody even noticed lol"
+        self.assertIn("effort", voice_for([{"role": "user", "content": q}]))
+        self.assertTrue(voice_issues(q, "all that stitching for nothing, sucks"))
+        self.assertFalse(voice_issues(q, "those hours weren't for nothing. every detail counts."))
+        self.assertFalse(voice_issues(q, "hours on those details? i'd want someone to notice too."))
+
+    def test_blink_effect_review(self):
+        q = "sfx makeup look that changes when i blink?"
+        for bad in ("paint your inner eyelid", "a white circle on the underside", "line the waterline"):
+            self.assertTrue(voice_issues(q, bad))
+        self.assertFalse(voice_issues(q, "a crescent across the closed lids with eye-safe shadow."))
+        self.assertFalse(voice_issues("sfx horns", "shade the underside of each horn."))
+
+    def test_dare_and_original_joke(self):
+        from kishin_voice import dialogue_hint, direction_issue
+
+        q = "i'm 33. bet you can't distract me. be bossy"
+        self.assertTrue(direction_issue(q, "try being a decade older", "invited"))
+        self.assertFalse(direction_issue(q, "then quit rereading my text lol", "invited"))
+        self.assertNotIn("owe them", dialogue_hint("the dog ate the bill. what's his defense?", ""))
+
+    def test_reading_specificity(self):
+        from kishin_voice import dialogue_hint
+
+        cue = dialogue_hint("i drew the star about my project", "")
+        self.assertIn("image", cue)
+        self.assertIn("concrete", cue)

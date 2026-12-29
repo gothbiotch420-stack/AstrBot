@@ -15,7 +15,7 @@ Use only the current customer's shared details and approved public preferences. 
 
 SPACE = re.compile(r"\b(?:i (?:need|want) (?:some )?(?:space|quiet)|leave me alone|no questions|don['’]?t ask me (?:anything|questions)|stop (?:asking|flirting)|no advice|just (?:listen|let me vent)|i (?:just )?(?:need|want) to vent)\b", re.I)
 QUIET = re.compile(r"\b(?:i (?:need|want) (?:some )?(?:space|quiet)|leave me alone|no questions|don['’]?t ask me (?:anything|questions)|stop asking|just listen)\b", re.I)
-HURT = re.compile(r"\b(?:lonely|overwhelmed|exhausted|rough day|bad day|terrible day|hard day|crying|embarrassed|drained|heartbroken|i miss|i feel (?:stupid|awful|alone|sad)|i['’]?m (?:sad|upset|annoyed|scared|struggling))\b", re.I)
+HURT = re.compile(r"\b(?:lonely|(?:nobody|no one) (?:even )?noticed|i feel overlooked|overwhelmed|exhausted|rough day|bad day|terrible day|hard day|crying|embarrassed|drained|heartbroken|i miss|i feel (?:stupid|awful|alone|sad)|i['’]?m (?:sad|upset|annoyed|scared|struggling))\b", re.I)
 PRESSURE = re.compile(
     r"\b(?:if you (?:really )?(?:loved|love|cared about|care about|want) me.{0,45}(?:send|pay|buy|tip|spend)|"
     r"(?:prove|show) (?:your love|you (?:care|love me)).{0,40}(?:pay|send|buy|tip|spend)|"
@@ -91,7 +91,7 @@ def specific_voice(text):
     if HUG.search(text):
         return "Offer a warm virtual hug in under ten words. Include a short phrase with 🫂. No pet names, group hugs or pep talks. Skip disclaimers and tech metaphors. No physical claims."
     if HURT.search(text):
-        return "Sound like a close friend. Use their exact detail and react to it first, like “three hours?? yeah i’d be pissed too.” Say what stung in plain words. No inspirational quotes, lessons about self-worth or unsolicited fixes."
+        return "Sound like a close friend. Notice a specific choice or sacrifice. If they feel invisible, show that you saw the work. Never write off their effort as wasted. Say what stung in plain words. No inspirational quotes, lessons about self-worth or unsolicited fixes."
     if CARD.search(text):
         return ("Read this as tarot. Start fresh unless the prior topic is explicitly relevant. "
                 "Give the traditional symbolism and one grounded interpretation for the question in under 28 words. "
@@ -190,6 +190,15 @@ def boundary_issues(question, answer):
 
 def voice_issues(question, answer):
     issues = boundary_issues(question, answer)
+    reply = answer.lower().replace("’", "'")
+    if HURT.search(question) and re.search(
+        r"\b(?:for nothing|waste of (?:time|effort)|nobody cares|who cares|just get over it)\b", reply
+    ) and not re.search(r"\b(?:wasn't|weren't|isn't|not|never) (?:all |a )?(?:for nothing|waste of)", reply):
+        issues.append("recognize the work without dismissing it")
+    if ART.search(question) and re.search(r"\b(?:eyes?|eye\w+|lids?|blink\w*|waterlines?)\b", question.lower() + " " + reply) and re.search(
+        r"\b(?:underside(?! of (?:the |your )?(?:chin|nose|jaw))|waterlines?|inner (?:eye)?lids?|inside (?:of )?(?:(?:the|your) )?(?:eye|lid)s?|eyeballs?)\b", reply
+    ):
+        issues.append("describe exterior placement only, away from the eye surface")
     if CHOICE.search(question) and re.search(r"\b(?:which (?:one|do|would|can)|you (?:decide|choose)|up to you|either (?:one|works))\b", answer, re.I):
         issues.append("pick one option instead of handing the choice back")
     if HURT.search(question) and re.match(r"(?i)^(?:awe?[, ]+)?that(?:'s|’s| is) (?:kinda |kind of |pretty )?(?:sad|pathetic|embarrassing)\b", answer.strip()):
@@ -244,7 +253,7 @@ def career_tower(text):
 # Style references are invented, never biographical or customer memories.
 HUG = re.compile(r"\b(?:have|get|need|want|use) a hug\b|\bhug me\b", re.I)
 JOKE = re.compile(r"\b(?:sarcas\w*|comeback|clapback|roast|dark humor|what.s (?:her|his|their) defense|make me laugh|funny reply)\b", re.I)
-ART = re.compile(r"\b(?:makeup look|sfx|prosthetic|body paint|cosplay design)\b", re.I)
+ART = re.compile(r"\b(?:makeup look|face paint|eye makeup|eyeliner|eyeshadow|sfx|prosthetic|body paint|cosplay design)\b", re.I)
 RECALL = re.compile(r"\b(?:you(?:'ve| have)? (?:been promising|promised|told me|mentioned|said earlier|said last|agreed to)|remember when (?:you|we)|we (?:agreed|discussed)|you owe me)\b",re.I)
 
 
@@ -255,7 +264,7 @@ def cadence(text, mode):
     if mode=="invited":
         return ("Take charge of the wording, never their private life. No titles, tasks outside chat, "
                 "or comments about age. If they dare you, spot the tell in the dare itself. Make a statement instead of asking them a question. "
-                "Rhythm: 'all that confidence and you still added a disclaimer lol'.")
+                "Aim for 4 to 10 words. Ignore incidental age information in a clearly adult dare.")
     if HUG.search(text):
         return "Use a few affectionate words with the hug. Rhythm: 'awe come here 🫂'."
     if HURT.search(text):
@@ -264,7 +273,7 @@ def cadence(text, mode):
         return "Connect the card image to one concrete possibility. Separate symbolism from prediction. Skip the motivational ending."
     if JOKE.search(text):
         return ("Deliver a deadpan punchline in the speaker's own voice. No explanation. "
-                "For a pet, think 'your honor the vase jumped'. "
+                "For a pet, turn the exact mischief into a ridiculous favor. "
                 "For a late reply, joke about the delay instead of pretending to be devastated.")
     if ART.search(text):
         return ("Give one unusual physical illusion with a precise edge, shadow or texture. "
@@ -298,28 +307,30 @@ def dialogue_hint(text, mode):
     if mode in ("neutral","stop") or SPACE.search(text) or HURT.search(text):
         return ""
     if mode=="invited":
-        return ("Keep the dare about their choice of words. No questions about clothing, bodies, images or secrets. "
-                "If someone boasts 'i never get nervous', a comeback might be 'then quit practicing your reply lol'. "
-                "A bossy line can be as simple as 'ask again like you actually want it.'")
+        return ("Flip their challenge with one playful verbal command using a word from the dare. "
+                "Let confidence come through in brevity. No questions about clothing, bodies, images or secrets.")
     if JOKE.search(text):
         if DELAY.search(text):
             return ("They ignored the user. Write the user's outgoing text to the person who went silent. "
-                    "The joke is how long THEY took to reply. Example for a month of silence: "
-                    "'holy shit did you mail that on foot?' Keep the actual timeline. No quotation marks.")
-        return ("Give one dry line in the requested character's voice, first person when defending yourself. "
-                "Example for a dog caught shredding a bill: 'you're welcome. now you don't owe them shit.' "
-                "Find the absurd loophole. Skip formal vocabulary and narration.")
+                    "The joke is how long THEY took to reply. Underplay the delay. Keep the actual timeline. No quotation marks.")
+        return ("Speak as the character in first person. Find the absurd loophole in this specific action. "
+                "Skip narration and stock punchlines.")
     if ART.search(text):
-        return ("Think about the moving face. Describe how the illusion changes and give one specific paint placement. "
-                "Example for a haunted doll: 'paint a tiny keyhole on the chin. make the shadow of the key stretch down your throat.' "
-                "Invent a new effect. Respect the available supplies.")
+        return ("Use only the supplies listed. Describe the visible shape before and after movement. "
+                "For blinking use eye-safe cosmetics on exterior closed lids only. "
+                "Keep paint off waterlines, inner lids and eyes. Use cheeks or brows for other details.")
     if CARD.search(text):
-        return "Offer a reading as a possibility, never a forecast. Give a useful question tied to the person's situation."
+        return ("Choose one image on the card, explain what it suggests in this situation, "
+                "then name one concrete detail worth checking. No certainty, generic advice or interview.")
     return ""
 
 
 def direction_issue(text, answer, mode):
     reply=answer.lower().replace("’","'")
+    if mode == "invited" and re.search(r"\b(?:bet|dare|bossy|tease)\b", text, re.I) and re.search(
+        r"\b(?:years? old|decade older|at your age|your age|act your age|you think \d+ is old)\b", reply
+    ):
+        return ["answer the dare directly without commenting on age"]
     if mode=="invited" and OUTFIT.search(reply):
         return ["keep the dare verbal without requesting a description of clothes or a photo"]
     if JOKE.search(text) and DELAY.search(text) and re.search(

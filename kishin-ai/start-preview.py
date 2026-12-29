@@ -882,11 +882,11 @@ def effective_model_budget(now):
 
 VOICE_TRIALS = {
     "sarcasm": "he ignored me for a week then sent 'hey stranger'. give me a sarcastic reply",
-    "banter": "i'm 29. be a little bossy. bet you can't make me lose my train of thought lol",
-    "warmth": "i'm embarrassed i stayed up all night sewing this costume and nobody noticed lol",
-    "humor": "the dog buried my rent reminder in the yard. what's his defense?",
-    "art": "one creepy sfx idea with just white and black paint that changes when i blink?",
-    "tarot": "i pulled the moon about a new job. what's your take?",
+    "banter": "i'm 32. be bossy. i bet you can't make me blush with one sentence lol",
+    "warmth": "i spent six hours hand painting the scales on my costume and nobody even noticed lol",
+    "humor": "the dog stole my pillow and fell asleep on it. what's his defense?",
+    "art": "one spooky sfx illusion that changes when i blink using only black and silver eye makeup?",
+    "tarot": "i pulled the moon about a creative partnership. what's your take?",
 }
 
 def compare_voice(case):
