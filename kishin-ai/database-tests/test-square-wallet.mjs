@@ -364,3 +364,15 @@ for (const [credits,amount] of [[25,'4.99'],[75,'9.99'],[200,'19.99'],[500,'39.9
     assert.equal(f.calls.find(c=>c.action==='live_square_pay').data.credits,credits);
   });
 }
+
+test('checkout, signup and policies agree on the one-time pack prices',async()=>{
+  const pages=await Promise.all(['preview','join','policies'].map(name=>readFile(new URL('../customer-'+name+'.html',import.meta.url),'utf8')));
+  const selector=pages[0].split('<select id="livePackage">')[1].split('</select>')[0];
+  const {packs}=JSON.parse(await readFile(new URL('../payment-catalog.json',import.meta.url),'utf8'));
+  assert.equal(selector.match(/<option/g).length,4);
+  for(const {credits,amount_cents} of packs){
+    const price='$'+(amount_cents/100).toFixed(2);
+    assert.ok(selector.includes('<option value="'+credits+'">'+credits+' credits — '+price+'</option>'));
+    for(const page of pages)assert.ok(page.includes(credits+' for '+price));
+  }
+});

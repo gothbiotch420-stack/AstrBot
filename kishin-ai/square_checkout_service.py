@@ -138,7 +138,7 @@ def pay(
         raise RuntimeError("Square wallet is unavailable")
     UUID(uid)
     UUID(request_id)
-    if type(credits) is not int or credits != 25:
+    if type(credits) is not int or credits not in PACKAGES:
         raise ValueError("Invalid package")
     if policy_ack is not True or policy_version != POLICY:
         raise ValueError("Current final-sale acknowledgment required")

@@ -95,7 +95,7 @@ class SquareFlow(unittest.TestCase):
             return self.row.copy()
         if name == "kishin_live_settle":
             self.row["status"] = "verified"
-            return 25
+            return args["p_credits"]
         if name == "kishin_close_unpaid_order":
             self.row["unpaid_terminal_status"] = args["p_terminal"]
             return {"order": args["p_order"], "closed_unpaid": True}
@@ -146,10 +146,24 @@ class SquareFlow(unittest.TestCase):
         ).decode()
         return body, signature
 
+    def test_all_pack_totals_and_settlement(self):
+        for credits, cents in ((25,499),(75,999),(200,1999),(500,3999)):
+            with self.subTest(credits=credits):
+                self.row.update(credits=credits, amount_cents=cents, status="pending", provider_order_id=None)
+                self.row.pop("provider_create_started_at", None)
+                self.payment.update(amount_money={"amount":cents,"currency":"USD"},
+                                    total_money={"amount":cents,"currency":"USD"})
+                self.request.reset_mock()
+                self.assertEqual(self.pay(credits=credits)["live_balance"], credits)
+                payments = [c.args[2] for c in self.request.call_args_list if c.args[0]=="/v2/payments"]
+                self.assertEqual([p["amount_money"] for p in payments], [{"amount":cents,"currency":"USD"}])
+                self.assertEqual(self.rpc.call_args.args[1]["p_cents"], cents)
+                self.assertEqual(self.rpc.call_args.args[1]["p_credits"], credits)
+
     def test_capacity_rejection_precedes_provider(self):
         result = self.pay(rpc=lambda *_: {"capacity_full": True})
         self.assertEqual(result, {"order": REF, "capacity_full": True})
-        for credits in (75, 200, 500):
+        for credits in (0, 50, 501, True, 75.0, "500", None):
             with self.assertRaisesRegex(ValueError, "Invalid package"):
                 self.pay(credits=credits)
         self.request.assert_not_called()
