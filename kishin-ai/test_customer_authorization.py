@@ -116,7 +116,7 @@ class Authorization(unittest.TestCase):
         )
         self.assertEqual(
             self.call("owner_model_capacity"),
-            (200, {"remaining": 7, "limit": 20, "smallest_package": 25}),
+            (200, {"remaining": 7, "limit": 20, "smallest_package": 25, "seconds_until_slot": 0, "owner_ceiling": 0}),
         )
         self.assertEqual(self.ns["calls"], [fresh_attempt])
         self.sb.assert_not_called()

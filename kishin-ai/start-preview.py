@@ -38,7 +38,14 @@ PAGE = (ROOT / "customer-preview.html").read_text(encoding="utf-8")
 SUPABASE_URL = os.environ.get("SUPABASE_URL","").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY","")
 PAUSED = False
-OWNER_SESSIONS = {}
+
+def owner_session(action, sid):
+    if not READY or not re.fullmatch(r"[A-Za-z0-9_-]{43}", sid):
+        return False
+    fingerprint = hmac.digest(PASSWORD.encode(), b"owner-session-v1:" + sid.encode(), "sha256").hex()
+    return credit_rpc("kishin_owner_session", {"p_action": action, "p_fingerprint": fingerprint}) is True
+
+
 OWNER_ATTEMPTS = []
 RECOVERY_ATTEMPTS = []
 CHAT_PAUSES = set()
@@ -514,6 +521,15 @@ def conversational_reply(items,memory=None):
         return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)+grounded_issue(context,reply,memory)+direction_issue(latest,reply,mode)+creative_issues(context,reply)))
     issues=check(draft,finish)
     if not issues:return draft
+    # If only the opening repeats, trimming a filler may save a second call.
+    if issues == ["repeated opening from recent conversation"]:
+        shorter = re.sub(r"^(?:lol|oh|well|okay|ok|yeah|honestly|i mean)[, ]+", "", draft, flags=re.I)
+        duplicate = any(
+            t["role"] == "assistant" and t["content"].lower().endswith(shorter.lower())
+            for t in context[:-1]
+        )
+        if len(shorter.split()) >= 4 and shorter != draft and not duplicate and not check(shorter, finish):
+            return shorter
     if creative_issues(context, draft):
         alternative = creative_recovery(context)
         if alternative and not check(alternative, "stop"):
@@ -649,10 +665,8 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     special = bool(reflection or exploration or research or review_stage)
     latest = str(items[-1].get("content", ""))
     if not special:
-        from kishin_voice import service_reply, intimacy_mode, preference_fallback, LEAD_QUESTION
-        local_reply = service_reply(items, memory) or offline_reply(latest, memory)
-        if local_reply is None and LEAD_QUESTION.fullmatch(latest.lower().strip().rstrip(" .!?")):
-            local_reply = preference_fallback(latest, intimacy_mode(items))
+        from kishin_voice import service_reply, direct_preference
+        local_reply = service_reply(items, memory) or offline_reply(latest, memory) or direct_preference(items)
         if local_reply is not None:
             return local_reply
     now=time.time()
@@ -912,8 +926,8 @@ def compare_voice(case):
     calls[:]=[t for t in calls if now-t<86400]
     if calls and now-calls[-1]<4:
         raise ModelAllowanceExhausted("Wait four seconds before comparing again.",retry_after_seconds=4)
-    if effective_model_budget(now)["remaining"]<2:
-        raise ModelAllowanceExhausted("Two free attempts are required.")
+    if effective_model_budget(now)["remaining"]<52:
+        raise ModelAllowanceExhausted("Two owner attempts above the customer reserve are required.")
     script = VOICE_TRIALS[case]
     text = script[-1]
     turns = [{"role": "assistant" if i % 2 else "user", "content": line} for i, line in enumerate(script)]
@@ -941,14 +955,19 @@ def model_completion(prompt,items,max_tokens,temperature,*,model=MODEL):
     if model != MODEL and model != COMPARISON_MODEL:raise ValueError("Unsupported model")
     # Reserve every actual provider attempt, including retries and research, before network I/O.
     # Fail closed when the durable budget is unavailable; never switch to a paid fallback.
-    from paid_capacity import paid_customer
+    from paid_capacity import paid_customer, preview_customer
 
     customer = paid_customer.get()
     reserved = (
         credit_rpc("kishin_reserve_paid_attempt", {"p_user": customer})
-        if customer else credit_rpc("kishin_reserve_model_attempt", {})
+        if customer else credit_rpc("kishin_reserve_model_attempt" if preview_customer.get() else "kishin_reserve_owner_attempt", {})
     )
     if reserved is False:
+        if not customer and not preview_customer.get():
+            # A declined reservation did not use the provider. HTTPServer is serial.
+            if calls:
+                calls.pop()
+            raise ModelAllowanceExhausted("Owner testing allowance exhausted. Remaining capacity is reserved for customers.")
         raise ModelAllowanceExhausted("Free AI allowance exhausted. Please try again later.")
     if reserved is not True:
         raise RuntimeError("Persistent AI allowance unavailable")
@@ -1003,7 +1022,10 @@ class Preview(BaseHTTPRequestHandler):
         return ""
     def authorized(self):
         sid=self.session_id()
-        return bool(sid and OWNER_SESSIONS.get(sid,0)>time.time())
+        try:
+            return owner_session("check", sid)
+        except (OSError, ValueError, RuntimeError):
+            return False
     def owner_login(self):
         now=time.time()
         OWNER_ATTEMPTS[:]=[x for x in OWNER_ATTEMPTS if now-x<60]
@@ -1014,10 +1036,9 @@ class Preview(BaseHTTPRequestHandler):
             if not 0<size<=4000:raise ValueError()
             d=json.loads(self.rfile.read(size))
             if not READY or d.get("username")!="owner" or not hmac.compare_digest(str(d.get("password","")).encode(),PASSWORD.encode()):return self.js(401,{"error":"Invalid login"})
-            for k,v in list(OWNER_SESSIONS.items()):
-                if v<=now:OWNER_SESSIONS.pop(k,None)
-            sid=secrets.token_urlsafe(32)
-            OWNER_SESSIONS[sid]=now+28800
+            sid = secrets.token_urlsafe(32)
+            if not owner_session("open", sid):
+                return self.js(503, {"error": "Owner session unavailable"})
             return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner="+sid+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800")
         except Exception:return self.js(400,{"error":"Invalid login"})
     def do_HEAD(self):self.do_GET()
@@ -1487,7 +1508,8 @@ class Preview(BaseHTTPRequestHandler):
                 if not isinstance(instructions,str) or len(instructions)>12000 or type(creativity) not in (int,float) or not 0.2<=creativity<=1:return self.js(400,{"error":"Invalid personality settings"})
                 return self.js(200,{"version":credit_rpc("kishin_persona_save",{"p_instructions":instructions,"p_creativity":creativity})})
             if a=="owner_logout":
-                OWNER_SESSIONS.pop(self.session_id(),None)
+                if not owner_session("close", self.session_id()):
+                    return self.js(503, {"error": "Sign out failed. Please retry."})
                 return self.reply(200,b'{"ok":true}',"application/json",cookie="kishin_owner=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
             if a=="owner_finish_deletion":
                 if not self.authorized():return self.js(403,{"error":"Owner authorization required"})
@@ -1532,6 +1554,8 @@ class Preview(BaseHTTPRequestHandler):
                     "remaining": budget["remaining"],
                     "limit": budget["limit"],
                     "smallest_package": min(PACKAGES),
+                    "seconds_until_slot": budget.get("seconds_until_slot", 0),
+                    "owner_ceiling": max(0, budget["remaining"] - 50),
                 })
             if a=="owner_moderation_state":
                 return self.js(200,moderation())
@@ -1874,23 +1898,29 @@ class Preview(BaseHTTPRequestHandler):
                 memory = [record["content"] for record in memories]
                 response = offline_reply(msg, memory)
                 if response is None:
+                    history = rest(
+                        "chat_messages",
+                        own + "&conversation_id=eq." + ident + "&select=role,content&order=created_at.desc,id.desc&limit=8",
+                    ) if ident is not None else []
+                    from kishin_voice import direct_preference
+                    turns = [*reversed(history), {"role": "user", "content": msg}]
+                    response = direct_preference(turns)
+                if response is None:
                     now = time.time()
                     calls[:] = [t for t in calls if now - t < 86400]
                     budget = effective_model_budget(now)
                     if budget["remaining"] < 1:
                         return self.js(503, model_capacity_notice(budget["seconds_until_slot"]))
-                    history = rest(
-                        "chat_messages",
-                        own + "&conversation_id=eq." + ident + "&select=role,content&order=created_at.desc,id.desc&limit=8",
-                    ) if ident is not None else []
                     try:
-                        from paid_capacity import paid_customer
+                        from paid_capacity import paid_customer, preview_customer
 
+                        trial_scope = preview_customer.set(live_balance <= 0)
                         scope = paid_customer.set(uid if live_balance > 0 else None)
                         try:
-                            response = generate([*reversed(history), {"role": "user", "content": msg}], memory)
+                            response = generate(turns, memory)
                         finally:
                             paid_customer.reset(scope)
+                            preview_customer.reset(trial_scope)
                     except ModelAllowanceExhausted as exc:
                         wait = exc.retry_after_seconds
                         if wait is None:

@@ -181,6 +181,14 @@ class ChatFulfillment(unittest.TestCase):
         self.api.ns["effective_model_budget"].assert_not_called()
         self.generated.assert_not_called()
 
+    def test_direct_preference_at_capacity(self):
+        self.api.ns["effective_model_budget"].return_value = {"remaining": 0}
+        status, result = self.call("are you always the domme?")
+        self.assertEqual(status, 200)
+        self.assertIn("switch", result["reply"])
+        self.api.ns["effective_model_budget"].assert_not_called()
+        self.generated.assert_not_called()
+
     def test_local_reply_still_requires_credits(self):
         self.preview_balance = 0
         self.assertEqual(self.call("calculate 12 * 7")[0], 402)

@@ -126,6 +126,11 @@ def voice_for(items):
     """Use recent context for callbacks, never carry a joke over an explicit boundary."""
     text = items[-1]["content"].lower().replace("’", "'")
     mode = intimacy_mode(items)
+    if mode == "invited" and any(t.get("role") == "assistant" for t in items[-5:-1]):
+        return CORE + "\n" + GUIDE[mode] + (
+            " Keep the upper hand by noticing how their wording changed. Let them have a good comeback. "
+            "Avoid repeating your last command or turning every tease into an order."
+        )
     if mode in ("invited", "stop", "discussion"):
         return CORE + "\n" + GUIDE[mode]
     detail = specific_voice(text)
@@ -142,8 +147,10 @@ def voice_for(items):
     elif re.search(r"\b(?:excited|finally did|got the job|proud|i won|i did it)\b", text):
         cues.append("Celebrate the specific win with real enthusiasm. Let the good news have its moment.")
     elif not mode and not detail and not continues_joke(items) and re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
-        cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Use one quick line, ideally under 15 words. For rhythm only, a skeleton late to work might say 'what are they gonna do, work me to death twice?' Invent a different joke grounded in their words. Stop at the punchline. Never turn vulnerability into a joke.")
+        cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Use one quick line, ideally under 15 words. Find the contradiction in their last few words. Let an understatement land without announcing the joke. Stop at the punchline. Never turn vulnerability into a joke.")
     if not SPACE.search(text) and not HURT.search(text):
+        if re.search(r"\b(?:hear me out|weird theory|i wonder|random thought|down a rabbit hole)\b", text):
+            cues.append("Pick the oddest part of their idea. Offer one testable explanation or a curious connection and mark speculation clearly.")
         if re.search(r"\b(?:overthinking|red flag|why (?:did|would) (?:he|she|they)|read into|mixed signals)\b", text):
             cues.append("Look at the pattern of behavior. Acknowledge how it lands without mind-reading or diagnosing. Be candid about what remains unknown.")
         if re.search(r"\b(?:weird question|rabbit hole|what if|how come|why is|fascinat\w*)\b", text):
@@ -153,7 +160,7 @@ def voice_for(items):
         if CHOICE.search(text):
             cues.append("They delegated the choice. Open with the winning option. Explain one distinctive reason and give one quick detail for that choice only. Never return the decision to them or describe both alternatives.")
         if not CARD.search(text) and OPINION.search(text):
-            cues.append("Give a crisp answer in two sentences. For rhythm only, on popularity as proof, 'a rumor with a fan club is still a rumor.' Find your own phrasing for this topic. Skip hedging, but hey, and a closing lol.")
+            cues.append("Give a crisp answer in two sentences. Say which detail tipped the decision for you. If they challenge your take, reconsider only when the facts change. Skip hedging, but hey, and a closing lol.")
         if re.search(r"\b(?:disagree|honest|thoughts|am i wrong|everyone says|convince|why would|opinion|push back)\b", text):
             cues.append("Give your actual take first. Separate what happened from an assumption about motives. Offer a concrete counterexample when useful. Avoid automatic agreement.")
         if re.search(r"\b(?:budget|cheap|afford|no energy|too tired|overwhelmed|only have)\b", text):
@@ -166,7 +173,7 @@ def voice_for(items):
             cues.append("Continue the earlier joke from the same point of view.")
         cues.append(context)
     if not CARD.search(text) and any(t.get("role") == "assistant" for t in items[-9:-1]):
-        cues.append("Build on one relevant earlier detail if it still fits. Honor corrections and rejected ideas. Don't repeat your last opening or ask for an answer you already have.")
+        cues.append("Build on one relevant earlier detail if it still fits. Only attribute facts the user actually supplied. Their latest correction supersedes older preferences. Honor corrections and rejected ideas. Don't repeat your last opening or ask for an answer you already have.")
     if mode == "neutral":
         cues.append(GUIDE[mode])
     return "\n".join([CORE, *cues])
@@ -375,6 +382,14 @@ def direction_issue(text, answer, mode):
     return []
 
 
+def direct_preference(items):
+    """Only standalone approved questions, after checking boundaries in this conversation."""
+    text = items[-1]["content"]
+    if LEAD_QUESTION.fullmatch(text.lower().strip().rstrip(" .!?")):
+        return preference_fallback(text, intimacy_mode(items))
+    return None
+
+
 def preference_fallback(message, mode):
     # A stated conversational preference only. Never substitute for an experience or safety question.
     if mode!="discussion":
@@ -462,6 +477,8 @@ def creative_issues(items, answer):
         if re.search(r"\b(?:(?:no ?one|nobody) (?:gave a (?:damn|shit|fuck)|cared)|they (?:didn't care|hated it))\b", reply):
             return ["acknowledge their disappointment without assuming what anyone thought"]
         return []
+    if ROAST.search(text) and re.search(r"\b(?:you.ve clearly|you must have|you must.ve) (?:spent|dedicated|mastered)|\bthe art of\b", reply):
+        return ["replace generic mock praise with one concrete consequence of their project"]
     if ROAST.search(text) and (INSULT.search(reply) or re.search(r"\byou(?: are|.re) (?:an? )?(?:joke|failure|disaster|stupid)\b", reply)):
         return ["tease the situation without insulting the maker or dismissing their effort"]
     setup = joke_setup(items)

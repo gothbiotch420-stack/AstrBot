@@ -254,7 +254,7 @@ class Voice(unittest.TestCase):
         compare=a["compare_voice"]
         model=Mock(return_value=("did your carrier pigeon get lost?", "stop"))
         with patch.dict(compare.__globals__,dict(calls=[],READY=True,CHECKS={"free_plan_confirmed":True},
-                moderation=lambda:{"global":False},effective_model_budget=lambda _:{"remaining":4},model_completion=model)):
+                moderation=lambda:{"global":False},effective_model_budget=lambda _:{"remaining":54},model_completion=model)):
             with self.assertRaises(ValueError):compare("arbitrary user content")
             pair=compare("sarcasm")
             self.assertEqual(len(pair["results"]),2)
@@ -351,7 +351,7 @@ class Voice(unittest.TestCase):
         for case in ("warmth", "humor", "art", "banter", "tarot"):
             model = Mock(return_value=("one fresh draft", "stop"))
             with patch.dict(compare.__globals__, dict(calls=[], READY=True, CHECKS={"free_plan_confirmed": True},
-                    moderation=lambda: {"global": False}, effective_model_budget=lambda _: {"remaining": 2},
+                    moderation=lambda: {"global": False}, effective_model_budget=lambda _: {"remaining": 52},
                     model_completion=model)):
                 result = compare(case)
             self.assertEqual(model.call_count, 2)
@@ -483,3 +483,14 @@ class Voice(unittest.TestCase):
         self.assertFalse(creative_issues([user("my dog stole my pen. what's his defense? use corporate jargon")],
                                          "optimizing workflow."))
         self.assertIsNone(creative_recovery([user("give me a blink illusion with gold and purple eye makeup but no moons")]))
+
+    def test_new_voice_guidance_and_generic_roast(self):
+        from kishin_voice import creative_issues, creative_recovery
+
+        q = "roast me for spending all weekend sewing sequins onto my jeans lol"
+        rows = [{"role": "user", "content": q}]
+        self.assertTrue(creative_issues(rows, "lol, you've clearly dedicated a lifetime to perfecting the art of sparkly denim."))
+        self.assertIn("sequin", creative_recovery(rows))
+        self.assertIn("speculation", cue("hear me out, random thought"))
+        self.assertIn("latest correction", cue("actually make it blue", {"role": "assistant", "content": "red?"}))
+        self.assertIn("wording changed", cue("tease me again", {"role": "assistant", "content": "really?"}))

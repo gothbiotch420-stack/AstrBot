@@ -353,8 +353,12 @@ if($('refreshOwnerCapacity')){
   const loadCapacity = async () => {
     const output = $('ownerCapacity');
     try {
-      const {remaining, limit, smallest_package} = await api('owner_model_capacity');
+      const {remaining, limit, smallest_package, owner_ceiling, seconds_until_slot} = await api('owner_model_capacity');
       output.textContent = remaining + ' of ' + limit + ' shared model attempts available in the rolling 24-hour window.';
+      if(Number.isInteger(owner_ceiling)){
+        output.textContent += ' Owner testing can use up to ' + owner_ceiling + '. The last 50 attempts are reserved for customers.';
+        if(!remaining && seconds_until_slot > 0) output.textContent += ' Next shared slot in about ' + Math.ceil(seconds_until_slot/60) + ' minutes.';
+      }
       if(smallest_package > limit){
         output.textContent += ' The smallest proposed pack has ' + smallest_package + ' credits. Using them all on model-backed replies would take more than one window.';
       }
