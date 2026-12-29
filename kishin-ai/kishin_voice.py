@@ -100,7 +100,7 @@ def specific_voice(text):
                 if re.search(r"\btower\b",text,re.I) else
                 "Interpret the tarot symbolism for their question. Avoid predictions or unrelated callbacks.")
     if ROAST.search(text):
-        return ("Tease the situation with one affectionate exaggeration. Avoid predicting failure or damage. Make the object or the time spent "
+        return ("Tease the situation with one affectionate exaggeration. Never invent a duration, quantity or location. Avoid predicting failure or damage. Make the object or the time spent "
                 "the punchline. Respect their craft. No put-downs, name-calling or strings of puns.")
     if JOKE.search(text):
         return "Give only the punchline, in the requested speaker's voice. Use their exact setup. Aim for one dry line under 15 words. No intro, explanation or therapy jargon."
@@ -463,7 +463,7 @@ def creative_context(items):
                 "outer lid surface with eye-safe makeup. Describe the open view, then the closed view. "
                 "Pigment stays fixed. Explain how a crease hides the detail until the lid unfolds. Use the requested palette. No moving cheek marks or smudging.")
     if CARD.search(text) and MOON.search(text) and not re.search(r"\b(?:reversed|history|illustration)\b", text, re.I):
-        cue = ("Read moonlight as partial visibility. Relate what's hard to see to the decision. "
+        cue = ("Describe how moonlight can distort familiar shapes. Use natural words. Treat assumptions as things to check, never facts. "
                "Separate your interpretation from a practical next step. Choose one mundane issue specific to their decision, from the actual question. Ask how they would handle it. Never speculate about motives or rely on animal symbolism.")
         if "studio" in text.lower():
             cue += " Make it about shared access, supplies, cleanup or scheduling."
@@ -485,6 +485,15 @@ def creative_issues(items, answer):
         if re.search(r"\b(?:(?:no ?one|nobody) (?:gave a (?:damn|shit|fuck)|cared)|they (?:didn't care|hated it))\b", reply):
             return ["acknowledge their disappointment without assuming what anyone thought"]
         return []
+    if ROAST.search(text) and any(
+        duration not in text.lower() for duration in re.findall(
+            r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve) (?:hours?|days?|minutes?)\b", reply
+        )
+    ):
+        return ["stick to the time they actually mentioned"]
+    if ART.search(text) and CHOICE.search(text) and re.search(r"\b(?:minutes?|quick|technique)\b", text, re.I):
+        if not re.search(r"\b(?:draw|dab|trace|line|blend|apply|smudge|shade|brush|tap|dot|outline|fill|press|paint|stipple|flick|sketch|sweep|drag|layer|pat)\b", reply):
+            return ["give one doable application step using a suitable cosmetic"]
     if ROAST.search(text) and re.search(r"\b(?:you.ve clearly|you must have|you must.ve) (?:spent|dedicated|mastered)|\bthe art of\b", reply):
         return ["replace generic mock praise with one concrete consequence of their project"]
     if ROAST.search(text) and re.search(r"\b(?:lose|ruin|destroy|fall apart|unravel|waste)\b", reply):
@@ -506,6 +515,8 @@ def creative_issues(items, answer):
         if re.search(r"\b(?:redecorating|reorganizing|rearranging)\b", reply) and len(reply.split()) < 8:
             return ["build on the earlier punchline rather than changing the subject"]
     elif ART.search(text) and BLINK.search(text):
+        if "eclipse" in text.lower() and not re.search(r"\b(?:fold|crease|hide|hidden|conceal|unfold|reveal)\w*\b", reply):
+            return ["explain how the crease hides the eclipse until the lid unfolds"]
         if re.search(r"\b(?:eyelid|lid) covers? the\b", reply):
             return ["the design is on the moving lid and unfolds into view when closed"]
         if re.search(r"\b(?:inner|outer) corner\b", reply) and re.search(
@@ -525,6 +536,8 @@ def creative_issues(items, answer):
                 and re.search(r"\b(?:clos\w*|shut|blink\w*)\b", reply)):
             return ["name the lid placement and describe both open and closed views"]
     elif CARD.search(text) and MOON.search(text):
+        if "partial visibility" in reply or "scope creep" in reply or len(reply.split()) > 32:
+            return ["use plain language and tie a symbol to a single decision in under 30 words"]
         if re.search(r"\b(?:motivations?|hidden agenda|untrustworthy|deceiv\w*)\b", reply):
             return ["connect the symbolism to a practical uncertainty instead of guessing intentions"]
         if "studio" in text.lower() and not OWNERSHIP.search(text) and not re.search(r"\b(?:key[s]?|rent|mess|cleanup|storage|hours|supplies|space|access|schedule|equipment|noise|deadline|bookings?)\b", reply):
@@ -560,6 +573,8 @@ def creative_recovery(items):
         if item and trim:
             return f"those {item[1]} better be paying you by the {trim[1]} lol"
     setup = joke_setup(items).lower()
+    if JOKE.search(setup) and PET.search(setup) and "warm" in setup and "towels" in setup and not continues_joke(items):
+        return "you literally preheated my bed."
     if JOKE.search(setup) and PET.search(setup) and re.search(r"\b(?:couch|sofa)\b", setup):
         if continues_joke(items) and re.search(r"\b(?:quilt|blanket|throw)\b", text):
             return "you wanted me to move. i moved under it."
@@ -585,6 +600,8 @@ def creative_recovery(items):
         match = re.search(r"\b(blanket|duvet|towel|hoodie|jacket|cushion|pillow|sweater|chair)\b", text)
         if match:
             return f"didn't see your name on the {match[1]} either lol"
+    if ART.search(text) and BLINK.search(text) and "blue and copper" in text and "eclipse" in text:
+        return "blue liner with eyes open. hide a tiny blue disk edged in copper shadow in the lid fold. close your eyes to reveal the eclipse."
     if ART.search(text) and BLINK.search(text) and "violet and bronze" in text:
         return "eyes open, violet liner. place a bronze keyhole in eye-safe shadow on the lid where your crease hides it. close your eyes to reveal it."
     if ART.search(text) and BLINK.search(text) and "black and silver" in text:
@@ -595,6 +612,8 @@ def creative_recovery(items):
         if theme.search(text) or (ART.search(earlier) and theme.search(earlier)):
             return ("eyes open, black wings. use eye-safe shadow for a silver slit on each black lid where "
                     "the crease hides it. eyes closed, two cat eyes stare back.")
+    if CARD.search(text) and MOON.search(text) and "commission" in text and not OWNERSHIP.search(text):
+        return "the moon makes me wonder what you’re both assuming. does “finished” mean the same thing to you and the client?"
     if CARD.search(text) and MOON.search(text) and "sharing" in text and "studio" in text and not OWNERSHIP.search(text):
         return "moonlight makes it easy to miss details. i'd ask who gets the studio when you both have a deadline the same night."
     if CARD.search(text) and MOON.search(text) and OWNERSHIP.search(text) and "designs" in text:

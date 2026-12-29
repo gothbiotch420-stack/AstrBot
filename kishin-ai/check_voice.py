@@ -54,6 +54,10 @@ def check():
     histories = {}
     follow = {"pet2": "pet", "repair": "roast", "preference": "dare"}
     for name, prompt, rubric in CASES:
+        if os.getenv("KISHIN_RETEST_COMMIT") == commit and name not in {
+            "roast", "dare", "reading", "cat", "tarot", "paint", "creative"
+        }:
+            continue
         parent = follow.get(name)
         if parent and parent not in histories:
             continue

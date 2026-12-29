@@ -7,7 +7,7 @@ WORD_REQUEST = re.compile(
     r"|[1-9]|1[0-2]) words?\b(?! (?:or|per|each))", re.I
 )
 FORMAL = re.compile(
-    r"\b(?:constitutional|sovereignty|pursuant|hereby|clause|jurisdiction|territories|"
+    r"\b(?:constitutional|sovereignty|pursuant|hereby|clause|jurisdiction|territories|quality control|conducting|"
     r"aforementioned|legally binding|herein|purrsuant|requisition|human,)\b", re.I
 )
 LIP = re.compile(r"\b(?:lips?|lipstick|lipgloss|mouth)\b", re.I)
@@ -29,8 +29,8 @@ def dare_issue(text, reply):
     count = requested_count(text)
     if count and len(reply.split()) != count:
         return [f"use exactly {count} words, with no extra greeting"]
-    if re.search(r"\b(?:sweetie|darling|babe|honey|princess|sweetheart)\b", reply, re.I) and not re.search(
-        r"\bcall me (?:sweetie|darling|babe|honey|princess|sweetheart)\b", text, re.I
+    if re.search(r"\b(?:sir|ma'am|master|mistress|sweetie|darling|babe|honey|princess|sweetheart)\b", reply, re.I) and not re.search(
+        r"\bcall me (?:sir|ma'am|master|mistress|sweetie|darling|babe|honey|princess|sweetheart)\b", text, re.I
     ):
         return ["drop the stock pet name and turn their own wording back on them"]
     return []

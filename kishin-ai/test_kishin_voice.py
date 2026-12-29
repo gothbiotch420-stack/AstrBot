@@ -523,3 +523,24 @@ class Voice(unittest.TestCase):
         self.assertTrue(makeup_issue("how do i make a scar on my lip?", "use spirit gum"))
         self.assertFalse(makeup_issue("gold lip","draw a crack with lip liner"))
         self.assertFalse(creative_issues([{"role":"user","content":"my dog stole the sofa. what's his defense? use legal language"}], "constitutional right"))
+
+    def test_extended_live_replay(self):
+        from kishin_voice import creative_issues, creative_recovery, direction_issue
+        from conversation_checks import dare_recovery
+
+        prompts = {name: msg for name, msg, _ in check_voice.CASES}
+        self.assertTrue(direction_issue(prompts["dare"], "we'll see about that, sir", "invited"))
+        self.assertFalse(direction_issue(prompts["dare"], dare_recovery(prompts["dare"]), "invited"))
+        for name, draft in [
+            ("roast", "wow, 5 hours of beading on a thrift store jacket"),
+            ("reading", "partial visibility's got nothing on this shared space."),
+            ("cat", "i was just conducting a thorough quality control on the towel supply."),
+            ("tarot", "partial visibility, huh?"),
+            ("paint", "on the closed lid, paint a crescent. on the open lid, a blue dot."),
+            ("creative", "cracked gold lip. it's simple and looks eerie with minimal effort.")
+        ]:
+            turns = [{"role":"user", "content":prompts[name]}]
+            self.assertTrue(creative_issues(turns, draft), name)
+            fixed = creative_recovery(turns)
+            self.assertTrue(fixed, name)
+            self.assertFalse(creative_issues(turns, fixed) or voice_issues(prompts[name], fixed), name)
