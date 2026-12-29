@@ -344,3 +344,23 @@ for (const [method, api, button] of [['card','card','cardPay'],['google_pay','go
     assert.equal(f.calls.filter(c=>c.action==='live_square_pay').length,0);
   });
 }
+
+for (const [credits,amount] of [[25,'4.99'],[75,'9.99'],[200,'19.99'],[500,'39.99']]) {
+  test('display and payment requests agree for '+credits+' credits',async()=>{
+    const f=fixture();
+    f.context.credits=credits;
+    f.methods=['card','apple_pay','google_pay','cash_app'];
+    const totals=[];
+    f.payments.paymentRequest=details=>{totals.push(details.total.amount);return details};
+    f.payments.googlePay=async()=>({async attach(){},async destroy(){}});
+    let cardAmount;
+    f.payments.card=async()=>({async attach(){},async destroy(){},
+      async tokenize(details){cardAmount=details.amount;return {status:'OK',token:'fixture-token'}}});
+    await f.wallet.load();
+    assert.equal(f.elements.cardPay.textContent,'Pay $'+amount);
+    assert.deepEqual(totals,[amount,amount,amount]);
+    await f.elements.cardPay.onclick();
+    assert.equal(cardAmount,amount);
+    assert.equal(f.calls.find(c=>c.action==='live_square_pay').data.credits,credits);
+  });
+}

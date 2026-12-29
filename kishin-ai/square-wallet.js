@@ -42,7 +42,9 @@
       this.elements.cash.inert = this.elements.cash.hidden || this.busy || !this.config.enabled || pending?.phase === 'submitted';
       const locked = this.busy || !this.config.enabled || pending?.phase === 'submitted';
       this.elements.cardArea.hidden = !this.card || !this.config.wallet_methods?.includes('card');
-      this.elements.cardPay.disabled = locked || this.elements.cardArea.hidden;
+      const amount = prices[this.getPackage()];
+      this.elements.cardPay.textContent = amount ? 'Pay $' + amount : 'Choose a package';
+      this.elements.cardPay.disabled = !amount || locked || this.elements.cardArea.hidden;
       this.elements.google.hidden = !this.google || !this.config.wallet_methods?.includes('google_pay');
       this.elements.google.inert = locked || this.elements.google.hidden;
       this.elements.package.disabled = this.busy || !!pending || !!this.storage.getItem('kishinPayPalPending:' + account.user) || !!this.storage.getItem('kishinLiveRequest');
