@@ -316,3 +316,47 @@ class Voice(unittest.TestCase):
         cue = dialogue_hint("i drew the star about my project", "")
         self.assertIn("image", cue)
         self.assertIn("concrete", cue)
+
+    def test_pivot_away_from_jokes_and_art_direction(self):
+        prior = [{"role": "user", "content": "roast my costume"},
+                 {"role": "assistant", "content": "did the glitter survive lol"}]
+        response = cue("actually it kinda hurt that nobody noticed my costume lol", *prior)
+        self.assertIn("close friend", response)
+        self.assertNotIn("SFX artist", response)
+        self.assertNotIn("Continue the earlier joke", response)
+
+    def test_followup_needs_playful_context(self):
+        prior = [{"role": "user", "content": "my cat stole the couch. what's her defense?"},
+                 {"role": "assistant", "content": "i was here first"}]
+        line = "now she took my chair too lol"
+        self.assertIn("Continue the earlier joke", cue(line, *prior))
+        for q in ("now she's hurt lol", "and now i need space lol", "now she's gone"):
+            self.assertNotIn("Continue the earlier joke", cue(q, *prior))
+        self.assertNotIn("Continue the earlier joke", cue(line))
+
+    def test_live_misses_trigger_revision(self):
+        from kishin_voice import direction_issue
+
+        self.assertTrue(direction_issue("be bossy", "tell me something naughty, right now.", "invited"))
+        self.assertFalse(direction_issue("be bossy", "still waiting for me to say it lol", "invited"))
+        self.assertTrue(direction_issue("what's his defense?", "comfort optimization", ""))
+        self.assertFalse(direction_issue("what's his defense? use corporate speak", "comfort optimization", ""))
+
+    def test_comparison_uses_same_script_for_both_models(self):
+        import runpy
+        from unittest.mock import Mock
+
+        with patch.dict("os.environ", {}, clear=True):
+            compare = runpy.run_path(str(Path(__file__).with_name("start-preview.py")))["compare_voice"]
+        for case in ("warmth", "humor", "art", "banter", "tarot"):
+            model = Mock(return_value=("one fresh draft", "stop"))
+            with patch.dict(compare.__globals__, dict(calls=[], READY=True, CHECKS={"free_plan_confirmed": True},
+                    moderation=lambda: {"global": False}, effective_model_budget=lambda _: {"remaining": 2},
+                    model_completion=model)):
+                result = compare(case)
+            self.assertEqual(model.call_count, 2)
+            first, second = model.call_args_list
+            self.assertEqual(first.args, second.args)
+            self.assertEqual([t["role"] for t in first.args[1]], ["user", "assistant", "user"])
+            for turn in first.args[1]:
+                self.assertIn(turn["content"], result["prompt"])

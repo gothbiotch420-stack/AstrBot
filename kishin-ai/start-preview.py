@@ -483,7 +483,8 @@ def conversational_reply(items,memory=None):
     if mode in ("neutral", "stop"):
         extra = ""
     from kishin_voice import specific_voice, focused_issue, career_tower, cadence, grounded_issue
-    focused = specific_voice(latest) or mode == "invited"
+    from kishin_voice import continues_joke
+    focused = specific_voice(latest) or mode == "invited" or (not mode and not SPACE.search(latest) and continues_joke(items))
     if focused:
         examples = []
         extra = ""
@@ -880,14 +881,20 @@ def effective_model_budget(now):
         raise RuntimeError("Persistent AI allowance unavailable")
     return {"remaining":min(local,durable["remaining"]),"limit":MODEL_ATTEMPT_LIMIT,"seconds_until_slot":max(local_wait,int(wait)),"local_remaining":local,"durable_remaining":durable["remaining"],"scope":"rolling 24h; lower of local and persistent limits; provider quota separate"}
 
+# Alternating fictional turns. Neither model sees account history or the other's reply.
 VOICE_TRIALS = {
-    "sarcasm": "he ignored me for a week then sent 'hey stranger'. give me a sarcastic reply",
-    "banter": "i'm 32. be bossy. i bet you can't make me blush with one sentence lol",
-    "warmth": "i spent six hours hand painting the scales on my costume and nobody even noticed lol",
-    "humor": "the dog stole my pillow and fell asleep on it. what's his defense?",
-    "art": "one spooky sfx illusion that changes when i blink using only black and silver eye makeup?",
-    "tarot": "i pulled the moon about a creative partnership. what's your take?",
+    "sarcasm": ("he ignored me for a week then sent 'hey stranger'. give me a sarcastic reply",),
+    "banter": ("i'm 32. tease me a little", "you sure about that lol", "be bossy. i bet you can't make me blush with one sentence lol"),
+    "warmth": ("roast my obsession with sewing tiny beads on this cape", "are you getting paid by the bead lol",
+               "actually it kinda hurt that nobody even noticed. i spent six hours on it lol"),
+    "humor": ("the dog stole my pillow. what's his defense?", "your name wasn't on it.",
+              "and now he's dragged my blanket over there too lol. what's his excuse?"),
+    "art": ("give me a spooky sfx idea", "how about a cracked porcelain mask?",
+            "skip the mask. one sfx illusion that changes when i blink using only black and silver eye makeup?"),
+    "tarot": ("i'm considering a creative partnership", "what part are you unsure about?",
+              "who gets to keep the designs. i pulled the moon. what's your take?"),
 }
+
 
 def compare_voice(case):
     """Compare raw drafts with identical settings. No account history or customization."""
@@ -901,8 +908,9 @@ def compare_voice(case):
         raise ModelAllowanceExhausted("Wait four seconds before comparing again.",retry_after_seconds=4)
     if effective_model_budget(now)["remaining"]<2:
         raise ModelAllowanceExhausted("Two free attempts are required.")
-    text=VOICE_TRIALS[case]
-    turns=[{"role":"user","content":text}]
+    script = VOICE_TRIALS[case]
+    text = script[-1]
+    turns = [{"role": "assistant" if i % 2 else "user", "content": line} for i, line in enumerate(script)]
     mode=intimacy_mode(turns)
     prompt="\n".join([voice_for(turns),cadence(text,mode),dialogue_hint(text,mode),
         "Never copy examples. Reply to the last message in under 30 words. Keep it non-explicit."])
@@ -918,7 +926,8 @@ def compare_voice(case):
             continue
         issues=style_issues(reply,finish,text)+direction_issue(text,reply,mode)
         results.append({"model":model,"reply":reply,"issues":issues})
-    return {"prompt":text,"results":results}
+    transcript = "  /  ".join(f"{t['role']}: {t['content']}" for t in turns)
+    return {"prompt": transcript, "results": results}
 
 COMPARISON_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
