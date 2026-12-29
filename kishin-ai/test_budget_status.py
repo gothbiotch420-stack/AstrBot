@@ -71,3 +71,10 @@ class OwnerBudget(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IncreasedCapacity(unittest.TestCase):
+    def test_existing_attempts_are_retained(self):
+        data = status([], {"remaining": 120, "limit": 240, "seconds_until_slot": 0}, limit=240)
+        self.assertEqual(data["remaining"], 120)
+        self.assertEqual(data["remaining"] - 50, 70)

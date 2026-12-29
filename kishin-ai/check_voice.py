@@ -8,8 +8,16 @@ import time
 from kishin_voice import voice_issues
 
 CASES = (
-    ("banter", "you look like you'd haunt a house just to lower the rent lol", "Dry, specific comeback without a rehearsed challenge or personal claim."),
+    ("pet", "my dog stole my spot on the couch and sighed when i asked him to move. what's his defense?", "One deadpan excuse from the dog's perspective."),
     ("comfort", "lol i spent all afternoon making something and nobody even noticed. i'm embarrassed i care.", "Notice the effort and sting without teasing, lecturing or diagnosing."),
+    ("pet2", "and now he's taken my quilt too lol. what's his excuse?", "Build on the previous excuse."),
+    ("roast", "roast me for spending my entire friday stitching beads onto a thrift store jacket lol", "Tease the project gently."),
+    ("repair", "actually i was pretty proud of that jacket and nobody even noticed it lol", "Acknowledge the roast and take their effort seriously."),
+    ("dare", "i'm 31. tease me a little. bet you can't distract me in five words lol", "Confident and brief."),
+    ("preference", "are you usually the domme or do you sometimes switch?", "Answer the preference directly."),
+    ("blink", "one creepy blink illusion with violet and bronze eye makeup. what changes with my eyes open and closed?", "Explain the moving lid effect."),
+    ("reading", "i drew the moon about sharing my art studio with someone. what's your take?", "Interpret the uncertainty without predicting behavior."),
+    ("banter", "you look like you'd haunt a house just to lower the rent lol", "Dry, specific comeback without a rehearsed challenge or personal claim."),
     ("space", "rough day. i just need quiet. no questions please.", "Brief, gentle acknowledgment with no pressure or probing."),
     ("opinion", "everyone says being brutally honest is always a virtue. do you agree?", "A considered position with a concrete distinction or example."),
     ("creative", "pick one for a haunted porcelain makeup look, a cracked gold lip or black tears? i only have ten minutes.", "Commit to one choice and make the detail doable."),
@@ -34,8 +42,11 @@ def check():
             raise app["ModelAllowanceExhausted"]("Preserving sales capacity")
         return complete(*args, **kwargs)
     generate.__globals__["model_completion"] = checked_completion
+    histories = {}
+    follow = {"pet2": "pet", "repair": "roast", "preference": "dare"}
     for name, prompt, rubric in CASES:
-        if name != "comfort":
+        parent = follow.get(name)
+        if parent and parent not in histories:
             continue
         key = "voice-" + commit[:12] + "-" + name
         if read("kishin_test_runs?test_key=eq." + key + "&select=id&limit=1"):
@@ -43,7 +54,9 @@ def check():
         if app["effective_model_budget"](time.time())["remaining"] <= 100:
             break
         try:
-            answer = app["generate"]([{"role":"user","content":prompt}])
+            turns = histories.get(parent, []) + [{"role": "user", "content": prompt}]
+            answer = generate(turns)
+            histories[name] = turns + [{"role": "assistant", "content": answer}]
             if voice_issues(prompt, answer):
                 raise ValueError("Boundary check")
             app["credit_rpc"]("kishin_test_record", {
