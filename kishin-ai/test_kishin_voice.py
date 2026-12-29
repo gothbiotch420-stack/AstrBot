@@ -570,3 +570,20 @@ class Voice(unittest.TestCase):
         self.assertTrue(continues_joke(prior + [{"role":"user","content":prompts["bag2"]}]))
         self.assertNotIn("backfired", cue(prompts["pivot"], *prior))
         self.assertIn("effort or loss", cue(prompts["pivot"], *prior))
+
+    def test_joke_replay(self):
+        from kishin_voice import creative_issues, direction_issue
+        prompts = {k:q for k,q,_ in check_voice.HUMOR_CASES}
+        for key, bad in [
+            ("bag", "bag is more mysterious and smells like nothing."),
+            ("cat", "she's a furry little kleptomaniac with a temperature control issue."),
+            ("receipt", "fuck. that's like me searching for my keys in the fridge."),
+            ("pivot", "it's not about the bed, it's about the box."),
+            ("roast2", "you're like a pastry chef who spent hours making a cake"),
+            ("late", "yeah, i'm sure your 3-day disappearance had nothing to do with seeing someone else's face."),
+        ]:
+            q = prompts[key]
+            self.assertTrue(creative_issues([{"role":"user","content":q}],bad) or direction_issue(q,bad,""),key)
+        rows = [{"role":"user","content":prompts["bag"]},{"role":"assistant","content":"free bed."},
+                {"role":"user","content":prompts["bag2"]}]
+        self.assertTrue(creative_issues(rows,"now i can fit inside completely, no escape routes."))

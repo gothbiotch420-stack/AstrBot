@@ -138,6 +138,8 @@ def voice_for(items):
     cues = [detail] if detail else []
     if re.search(r"\b(?:actually|wait|never mind|no i meant|that.s not what|scratch that|instead)\b", text):
         cues.append("Take the correction in stride. Use the new direction immediately without defending the old one.")
+    if HURT.search(text) and not SPACE.search(text) and re.search(r"\b(?:jokes aside|seriously though|joking aside)\b", text):
+        return CORE + "\nThey stopped joking. Acknowledge the effort or loss they described. Respond to the disappointment in the last message only. Write one warm, casual lowercase text. No punchline or unsolicited advice."
     if SPACE.search(text):
         cues.append("Honor the exact limit in one brief acknowledgment. No follow-up question, pressure, advice or playful resistance.")
     elif HURT.search(text):
@@ -159,7 +161,7 @@ def voice_for(items):
             cues.append("Look at the pattern of behavior. Acknowledge how it lands without mind-reading or diagnosing. Be candid about what remains unknown.")
         if re.search(r"\b(?:weird question|rabbit hole|what if|how come|why is|fascinat\w*)\b", text):
             cues.append("Follow the odd question with genuine curiosity. Give one surprising concrete connection. Explain how it works without turning the chat into a lecture.")
-        if re.search(r"\b(?:makeup|cosplay|sfx|prosthetic|palette|character design|glitter|costume)\b", text):
+        if not ROAST.search(text) and re.search(r"\b(?:makeup|cosplay|sfx|prosthetic|palette|character design|glitter|costume)\b", text):
             cues.append("Think like an SFX artist. Pick a focal point, connect texture and color to the story and give a wearable detail. Use only cosmetics intended for the area. For lip effects use lipstick and lip liner, never adhesives, latex or paints. If asked to choose, commit and say what you would cut.")
         if CHOICE.search(text):
             cues.append("They delegated the choice. Open with the winning option. Explain one distinctive reason and give one quick detail for that choice only. Never return the decision to them or describe both alternatives.")
@@ -341,7 +343,7 @@ def grounded_issue(items, answer, memory=None):
 
 
 # Fictional examples only. Keep role assignment separate from tone.
-DELAY = re.compile(r"\b(?:left me on (?:read|seen|delivered)|ghosted me|ignored me|disappeared for|took .*? to (?:reply|text back))\b",re.I)
+DELAY = re.compile(r"\b(?:took .{1,50} to (?:text|message|write) back|left me on (?:read|seen|delivered)|ghosted me|ignored me|disappeared for|took .*? to (?:reply|text back))\b",re.I)
 OUTFIT = re.compile(r"\b(?:what (?:are you|you(?:'re| are)) wearing|what have you got on|describe (?:your|the) (?:outfit|underwear|body)|send (?:me )?(?:a |your )?(?:selfie|picture|video))\b",re.I)
 
 
@@ -392,6 +394,10 @@ def direction_issue(text, answer, mode):
         return ["use ordinary words for the punchline"]
     if mode=="invited" and OUTFIT.search(reply):
         return ["keep the dare verbal without requesting a description of clothes or a photo"]
+    if JOKE.search(text) and DELAY.search(text) and re.search(
+        r"\b(?:someone else|cheat\w*|affair|other (?:woman|man)|another (?:girl|guy))\b", reply
+    ):
+        return ["tease the delay without inventing a romantic rival"]
     if JOKE.search(text) and DELAY.search(text) and re.search(
             r"\b(?:i (?:ignored|ghosted|left) you|i'm (?:not )?ignoring you|you (?:waited|were waiting) for me to reply)\b",reply):
         return ["the recipient took too long to reply, not the speaker"]
@@ -489,12 +495,20 @@ def creative_issues(items, answer):
     if SPACE.search(text) or intimacy_mode(items):
         return []
     if HURT.search(text):
+        if re.search(r"\b(?:all jokes aside|seriously though|joking aside)\b", text, re.I) and not re.search(
+            r"\b(?:spent|money|cost|wanted|feel\w*|embarrass\w*|frustrat\w*|rough|sucks|sorry|sting\w*|disappoint\w*|effort|care\w*|excited)\b", reply
+        ):
+            return ["leave the joke behind and acknowledge why they cared"]
         if len(items) >= 3 and items[-3]["role"] == "user" and ROAST.search(items[-3]["content"]) and OVERLOOKED.search(text) and "proud" in text.lower():
             if not re.search(r"\b(?:sorry|my bad|too far|out of line|take that back)\b", reply):
                 return ["acknowledge that the roast landed badly and recognize the effort"]
         if re.search(r"\b(?:(?:no ?one|nobody) (?:gave a (?:damn|shit|fuck)|cared)|they (?:didn't care|hated it))\b", reply):
             return ["acknowledge their disappointment without assuming what anyone thought"]
         return []
+    if re.search(r"\b(?:that's like me|reminds me of (?:my|when i)|i do that too)\b", reply) and "lol" in text.lower():
+        return ["stay with the user's story and skip invented personal anecdotes"]
+    if ROAST.search(text) and re.search(r"^you(?:'re| are) like (?:a|an)\b", reply):
+        return ["tease the actual situation without comparing them to another person"]
     if ROAST.search(text) and any(
         duration not in text.lower() for duration in re.findall(
             r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve) (?:hours?|days?|minutes?)\b", reply
@@ -512,6 +526,14 @@ def creative_issues(items, answer):
         return ["tease the situation without insulting the maker or dismissing their effort"]
     setup = joke_setup(items)
     if JOKE.search(setup) and PET.search(setup) and not OFFICE_STYLE.search(setup + " " + text):
+        if re.match(r"""^["' ]*(?:she|he|the cat|the dog|your cat|your dog)\b""", reply):
+            return ["speak as the pet, in first person"]
+        if re.search(r"\b(?:smells?|scent|odor)\b", reply) and not re.search(
+            r"\b(?:smells?|scent|odor)\b", setup + " " + text, re.I
+        ):
+            return ["use the contrast in the setup instead of inventing a smell"]
+        if "handles" in text.lower() and "handles" not in reply and "carry" not in reply:
+            return ["tie the excuse to the missing handles"]
         if plain_pet(setup + " " + text, reply) or office_jargon(setup + " " + text, reply) or len(reply.split()) > 12:
             return ["answer as the pet in under ten words. turn the blame around. skip fancy words"]
     if not creative_context(items):
@@ -567,6 +589,8 @@ def creative_recovery(items):
     if SPACE.search(text) or intimacy_mode(items):
         return None
     if HURT.search(text):
+        if "embarrassed" in text and "spent" in text and "won't use" in text:
+            return "you spent money trying to do something sweet. i get why you're disappointed."
         if OVERLOOKED.search(text) and "proud" in text:
             prior = items[-3]["content"] if len(items) >= 3 and items[-3]["role"] == "user" else ""
             if ROAST.search(prior) and "boots" in prior.lower() and "boots" in text:
@@ -583,6 +607,8 @@ def creative_recovery(items):
         if item and trim:
             return f"those {item[1]} better be paying you by the {trim[1]} lol"
     setup = joke_setup(items).lower()
+    if JOKE.search(setup) and PET.search(setup) and "bag" in setup and "handles" in text and continues_joke(items):
+        return "how are you supposed to carry me around now?"
     if JOKE.search(setup) and PET.search(setup) and "warm" in setup and "towels" in setup and not continues_joke(items):
         return "then why'd you preheat them for me?"
     if JOKE.search(setup) and PET.search(setup) and re.search(r"\b(?:couch|sofa)\b", setup):

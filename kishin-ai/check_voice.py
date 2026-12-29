@@ -55,6 +55,9 @@ def check():
     humor_run = os.getenv("KISHIN_HUMOR_CHECK") == commit
     if humor_run:
         reserve = max(70, app["effective_model_budget"](time.time())["remaining"] - 11)
+    focused_run = humor_run and os.getenv("KISHIN_RETEST_COMMIT") == commit
+    if focused_run:
+        reserve = max(70, app["effective_model_budget"](time.time())["remaining"] - 4)
     drafts = []
     generate = app["generate"]
     complete = generate.__globals__["model_completion"]
@@ -69,9 +72,18 @@ def check():
     follow = {"pet2": "pet", "repair": "roast", "preference": "dare"}
     if humor_run:
         follow = {"bag2": "bag", "pivot": "bag2"}
-    for name, prompt, rubric in (HUMOR_CASES if humor_run else CASES):
-        if os.getenv("KISHIN_RETEST_COMMIT") == commit and name != "cat":
+    cases = HUMOR_CASES if humor_run else CASES
+    if focused_run:
+        by_name = {case[0]: case for case in cases}
+        cases = [by_name[key] for key in ("pivot", "late", "cat")]
+    for name, prompt, rubric in cases:
+        if not humor_run and os.getenv("KISHIN_RETEST_COMMIT") == commit and name != "cat":
             continue
+        if focused_run and name == "pivot":
+            histories["bag2"] = [
+                {"role": "user", "content": by_name["bag"][1]},
+                {"role": "assistant", "content": "bag is more mysterious and smells like nothing."},
+            ]
         parent = follow.get(name)
         if parent and parent not in histories:
             continue
