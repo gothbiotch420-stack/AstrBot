@@ -587,3 +587,12 @@ class Voice(unittest.TestCase):
         rows = [{"role":"user","content":prompts["bag"]},{"role":"assistant","content":"free bed."},
                 {"role":"user","content":prompts["bag2"]}]
         self.assertTrue(creative_issues(rows,"now i can fit inside completely, no escape routes."))
+
+    def test_texting_delay_register(self):
+        from kishin_voice import creative_issues, creative_recovery
+        q = next(q for k, q, _ in check_voice.HUMOR_CASES if k == "late")
+        rows = [{"role": "user", "content": q}]
+        stiff = "oh wow, three whole days, i was worried sick. thanks for finally deigning to respond."
+        self.assertTrue(creative_issues(rows, stiff))
+        self.assertFalse(creative_issues(rows, creative_recovery(rows)))
+        self.assertFalse(creative_issues([{"role":"user", "content":q+" in a formal style"}], stiff))

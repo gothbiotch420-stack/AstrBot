@@ -57,7 +57,7 @@ def check():
         reserve = max(70, app["effective_model_budget"](time.time())["remaining"] - 11)
     focused_run = humor_run and os.getenv("KISHIN_RETEST_COMMIT") == commit
     if focused_run:
-        reserve = max(70, app["effective_model_budget"](time.time())["remaining"] - 4)
+        reserve = max(70, app["effective_model_budget"](time.time())["remaining"] - 1)
     drafts = []
     generate = app["generate"]
     complete = generate.__globals__["model_completion"]
@@ -75,7 +75,7 @@ def check():
     cases = HUMOR_CASES if humor_run else CASES
     if focused_run:
         by_name = {case[0]: case for case in cases}
-        cases = [by_name[key] for key in ("pivot", "late", "cat")]
+        cases = [by_name[key] for key in ("late", "pivot", "cat")]
     for name, prompt, rubric in cases:
         if not humor_run and os.getenv("KISHIN_RETEST_COMMIT") == commit and name != "cat":
             continue

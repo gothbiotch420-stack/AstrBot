@@ -313,7 +313,7 @@ def cadence(text, mode):
         if ROAST.search(text):
             return "Keep it deadpan. Tease one real detail. Skip wordplay and fake praise."
         if DELAY.search(text):
-            return "One deadpan outgoing text. Underplay the delay."
+            return "One dry line under 12 words. Skip the thank-you and fake concern."
         if PET.search(text) and not OFFICE_STYLE.search(text):
             return "One deadpan comeback in 3 to 9 words, no quote marks. Sound like a stubborn roommate."
         return "Deliver a deadpan punchline in the requested voice. No explanation."
@@ -357,8 +357,8 @@ def dialogue_hint(text, mode):
         return "Speak to the maker. Find the funny mismatch between the effort and the everyday object."
     if JOKE.search(text):
         if DELAY.search(text):
-            return ("They ignored the user. Write the user's outgoing text to the person who went silent. "
-                    "The joke is how long THEY took to reply. Use the sender’s own greeting against them in a believable text. Keep the actual timeline. No quotation marks.")
+            return ("Write the user's outgoing text to the person who went silent. "
+                    "The joke is how long THEY took to reply. Make the time it took to send one tiny text sound absurd. Everyday words only. Never speculate about why. No quotation marks.")
         if PET.search(text) and not OFFICE_STYLE.search(text):
             return ("Text back as the pet. Pick the detail that made the thing irresistible. "
                     "Blame the person for making it that tempting. Use tiny everyday words.")
@@ -505,6 +505,9 @@ def creative_issues(items, answer):
         if re.search(r"\b(?:(?:no ?one|nobody) (?:gave a (?:damn|shit|fuck)|cared)|they (?:didn't care|hated it))\b", reply):
             return ["acknowledge their disappointment without assuming what anyone thought"]
         return []
+    if JOKE.search(text) and DELAY.search(text) and not re.search(r"\b(?:formal|fancy|victorian|royal|shakespeare\w*)\b", text, re.I):
+        if re.search(r"\b(?:deign\w*|grac(?:e|ing) me|honou?r of your|your highness|worried sick)\b", reply):
+            return ["skip mock formality and fake concern, tease the delay in everyday words"]
     if re.search(r"\b(?:that's like me|reminds me of (?:my|when i)|i do that too)\b", reply) and "lol" in text.lower():
         return ["stay with the user's story and skip invented personal anecdotes"]
     if ROAST.search(text) and re.search(r"^you(?:'re| are) like (?:a|an)\b", reply):
@@ -599,6 +602,8 @@ def creative_recovery(items):
                 return "i'm sorry about that roast. you can be proud of your work and still want someone else to notice."
             return "you were proud of it. of course you wanted someone to notice."
         return None
+    if JOKE.search(text) and DELAY.search(text) and re.search(r"\b(?:text|reply|message)\b", text):
+        return "oh damn did you have to walk here to deliver that text?"
     if ROAST.search(text) and "jacket" in text and re.search(r"\b(?:stitching|sewing) beads\b", text):
         return "at what point did the jacket become a full time job lol"
     if ROAST.search(text) and re.search(r"\b(?:gluing|sewing|stitching)\b", text):
