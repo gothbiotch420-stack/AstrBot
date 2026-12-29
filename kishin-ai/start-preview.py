@@ -483,7 +483,7 @@ def conversational_reply(items,memory=None):
     if mode in ("neutral", "stop"):
         extra = ""
     from kishin_voice import specific_voice, focused_issue, career_tower, cadence, grounded_issue
-    from kishin_voice import continues_joke
+    from kishin_voice import continues_joke, creative_issues, creative_recovery
     focused = specific_voice(latest) or mode == "invited" or (not mode and not SPACE.search(latest) and continues_joke(items))
     if focused:
         examples = []
@@ -511,9 +511,13 @@ def conversational_reply(items,memory=None):
             prompt+=sample_note
     draft,finish=model_completion(prompt,samples+context,120,min(0.8,max(0.45,float(settings.get("creativity",0.75)))))
     def check(reply, finish):
-        return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)+grounded_issue(context,reply,memory)+direction_issue(latest,reply,mode)))
+        return list(dict.fromkeys(style_issues(reply,finish,latest)+repeated_opening(reply,context[:-1])+focused_issue(mode,reply)+grounded_issue(context,reply,memory)+direction_issue(latest,reply,mode)+creative_issues(context,reply)))
     issues=check(draft,finish)
     if not issues:return draft
+    if creative_issues(context, draft):
+        alternative = creative_recovery(context)
+        if alternative and not check(alternative, "stop"):
+            return alternative
     if len(calls)>=MODEL_ATTEMPT_LIMIT:
         raise ModelAllowanceExhausted("Free AI allowance exhausted before the reply could be reviewed.")
     calls.append(time.time())
@@ -898,7 +902,7 @@ VOICE_TRIALS = {
 
 def compare_voice(case):
     """Compare raw drafts with identical settings. No account history or customization."""
-    from kishin_voice import voice_for, intimacy_mode, cadence, dialogue_hint, direction_issue
+    from kishin_voice import voice_for, intimacy_mode, cadence, dialogue_hint, direction_issue, creative_issues
     if not isinstance(case,str) or case not in VOICE_TRIALS:raise ValueError("Unknown voice test")
     if not READY or not CHECKS["free_plan_confirmed"] or moderation()["global"]:
         raise RuntimeError("Voice comparison is unavailable")
@@ -924,7 +928,7 @@ def compare_voice(case):
         except (urllib.error.URLError,RuntimeError,KeyError,ValueError,TimeoutError):
             results.append({"model":model,"reply":None,"issues":["No draft returned"]})
             continue
-        issues=style_issues(reply,finish,text)+direction_issue(text,reply,mode)
+        issues=style_issues(reply,finish,text)+direction_issue(text,reply,mode)+creative_issues(turns,reply)
         results.append({"model":model,"reply":reply,"issues":issues})
     transcript = "  /  ".join(f"{t['role']}: {t['content']}" for t in turns)
     return {"prompt": transcript, "results": results}

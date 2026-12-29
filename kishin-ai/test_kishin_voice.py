@@ -360,3 +360,55 @@ class Voice(unittest.TestCase):
             self.assertEqual([t["role"] for t in first.args[1]], ["user", "assistant", "user"])
             for turn in first.args[1]:
                 self.assertIn(turn["content"], result["prompt"])
+
+    def test_review_and_recover_failed_drafts_without_another_call(self):
+        import runpy
+        from unittest.mock import Mock
+        from kishin_voice import creative_issues
+
+        with patch.dict("os.environ", {}, clear=True):
+            app = runpy.run_path(str(Path(__file__).with_name("start-preview.py")))
+        chat = app["conversational_reply"]
+        for case, bad in [
+            ("humor", "i was just redecorating."),
+            ("art", "when you blink the scar smudges on your cheeks."),
+            ("art", "silver stitch when eyes are open, black when closed."),
+            ("tarot", "the moon's dog suggests unclear contracts, check the fine print."),
+        ]:
+            turns = [{"role": "assistant" if i % 2 else "user", "content": line}
+                     for i, line in enumerate(app["VOICE_TRIALS"][case])]
+            self.assertTrue(creative_issues(turns, bad))
+            model = Mock(return_value=(bad, "stop"))
+            with patch.dict(chat.__globals__, {"model_completion": model, "persona_read": lambda _: [], "calls": []}):
+                result = chat(turns)
+            self.assertEqual(model.call_count, 1)
+            self.assertNotEqual(result, bad)
+            self.assertFalse(creative_issues(turns, result))
+
+    def test_unseen_creative_prompts(self):
+        from kishin_voice import creative_issues, creative_recovery
+
+        def turn(text):
+            return [{"role": "user", "content": text}]
+
+        for q in ("my eyeliner smudges when i blink", "i pulled the moon reversed",
+                  "i need space", "my cat took my jacket lol"):
+            self.assertIsNone(creative_recovery(turn(q)))
+            self.assertFalse(creative_issues(turn(q), "okay"))
+        art = turn("gold eye makeup idea that changes when i blink?")
+        self.assertIsNone(creative_recovery(art))
+        self.assertFalse(creative_issues(art, "eyes open, two dots. eyes shut, a gold line across the lids joins them."))
+        joke = turn("cat stole my seat. what's her defense?") + [
+            {"role": "assistant", "content": "your name wasn't on it."}
+        ] + turn("now she stole my hoodie too lol")
+        self.assertIn("hoodie", creative_recovery(joke))
+
+    def test_respect_changed_art_direction(self):
+        from kishin_voice import creative_recovery
+
+        turns = [{"role": "user", "content": "a creepy makeup look please"},
+                 {"role": "assistant", "content": "how about a skull?"},
+                 {"role": "user", "content": "black and silver eye makeup idea that changes when i blink?"}]
+        self.assertIn("cat eyes", creative_recovery(turns))
+        turns[-1]["content"] += " keep it cute, not creepy."
+        self.assertIsNone(creative_recovery(turns))

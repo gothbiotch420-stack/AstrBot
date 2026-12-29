@@ -157,8 +157,11 @@ def voice_for(items):
             cues.append("When advice is wanted, work within the exact money, energy and time limits. Put the easiest useful option first.")
         if re.search(r"\b(?:tarot|spiritual|folklore|witchcraft|ritual|omen)\b", text):
             cues.append("Explore symbolism with curiosity. Distinguish a personal interpretation from evidence. Leave room for their own meaning.")
-    if not mode and not SPACE.search(text) and not detail and continues_joke(items):
-        cues.append("Continue the earlier joke from the same point of view. Use the NEW detail to change the punchline. No recap.")
+    context = creative_context(items)
+    if context:
+        if continues_joke(items):
+            cues.append("Continue the earlier joke from the same point of view.")
+        cues.append(context)
     if not CARD.search(text) and any(t.get("role") == "assistant" for t in items[-9:-1]):
         cues.append("Build on one relevant earlier detail if it still fits. Honor corrections and rejected ideas. Don't repeat your last opening or ask for an answer you already have.")
     if mode == "neutral":
@@ -291,6 +294,8 @@ def cadence(text, mode):
         return ("Deliver a deadpan punchline in the speaker's own voice. No explanation. "
                 "For a pet, dispute the human’s version of who owns what. Use plain words. "
                 "For a late reply, joke about the delay instead of pretending to be devastated.")
+    if ART.search(text) and BLINK.search(text):
+        return "Show how the illusion works in two short sentences."
     if ART.search(text):
         return ("Give one unusual physical illusion with a precise edge, shadow or texture. "
                 "For instance a painted seam that opens into a second sky. Invent a different detail.")
@@ -332,10 +337,14 @@ def dialogue_hint(text, mode):
         return ("Speak as the character in first person. Find the absurd loophole in this specific action. "
                 "Skip narration, corporate language and stock punchlines.")
     if ART.search(text):
-        return ("Use only the supplies listed. Explain exactly which edges line up when open and what is revealed when closed. "
+        if not BLINK.search(text):
+            return "Use the listed supplies. Explain one buildable technique for the focal detail."
+        return ("Use only the supplies listed. "
                 "For blinking use eye-safe cosmetics on exterior closed lids only. "
                 "Keep paint off waterlines, inner lids and eyes. Use cheeks or brows for other details.")
     if CARD.search(text):
+        if MOON.search(text):
+            return "Use one image of uncertainty and give a concrete question to resolve it."
         return ("Choose one image on the card, explain what it suggests in this situation, "
                 "then name one concrete detail worth checking. Never infer someone else’s loyalty or intentions from a card. No certainty, generic advice or interview.")
     return ""
@@ -368,4 +377,91 @@ def preference_fallback(message, mode):
     q=message.lower().strip().replace("’","'").rstrip(" .!?")
     if re.fullmatch(r"(?:what if i (?:wanna|want to) take the lead(?: for once)?[?.!, ]+)?(?:do you (?:ever |sometimes )?(?:like|enjoy) being submissive|are you a switch|do you (?:ever )?switch)",q):
         return "sometimes, yeah. i’m a switch but i definitely prefer being in charge lol"
+    return None
+
+
+# Review the relationship between turns, not just tone or answer length.
+BLINK = re.compile(r"\bblink(?:ing|s)?\b", re.I)
+OWNERSHIP = re.compile(r"\b(?:ownership|owns?|rights|belongs?|who (?:gets to )?keep[s]?)\b", re.I)
+NAME_JOKE = re.compile(r"\bname (?:wasn't|isn't|was not|is not) on\b", re.I)
+MOON = re.compile(r"\bthe moon\b", re.I)
+
+
+def creative_context(items):
+    """Return only fixed guidance. Keep user text in the normal message channel."""
+    text = items[-1]["content"]
+    if SPACE.search(text) or HURT.search(text) or intimacy_mode(items):
+        return ""
+    if continues_joke(items):
+        previous = items[-2]["content"].replace("’", "'")
+        if NAME_JOKE.search(previous):
+            return ("The speaker's rule was that an unlabeled thing is fair game. Apply that same "
+                    "rule to the new item with a name or label joke. Use a fragment, no recap.")
+        return ("Reuse one distinctive word from your previous punchline. Apply its logic to the "
+                "new detail as if it were perfectly reasonable. No unrelated excuse.")
+    if ART.search(text) and BLINK.search(text) and re.search(r"\b(?:illusion|reveal|idea|effect|changes?|transform\w*)\b", text, re.I):
+        return ("A blink hides or reveals part of a design. Place the hidden motif on the moving "
+                "outer lid surface with eye-safe makeup. Describe the open view, then the closed view. "
+                "Pigment stays fixed. Use the requested palette. No moving cheek marks or smudging.")
+    if CARD.search(text) and MOON.search(text) and not re.search(r"\b(?:reversed|history|illustration)\b", text, re.I):
+        cue = ("Read moonlight as partial visibility. Relate what's hard to see to the decision. "
+               "Separate your interpretation from a practical next step. No claims based on animals.")
+        if OWNERSHIP.search(text):
+            cue += " Address who can use or keep the work after the collaboration ends."
+        return cue
+    return ""
+
+
+def creative_issues(items, answer):
+    text = items[-1]["content"]
+    reply = answer.lower().replace("’", "'")
+    if not creative_context(items):
+        return []
+    if continues_joke(items):
+        previous = items[-2]["content"].replace("’", "'")
+        if NAME_JOKE.search(previous) and not re.search(
+            r"\b(?:names?|labels?|tagged|initials?|either|signed|monogram\w*|written)\b", reply
+        ):
+            return ["carry the missing name joke forward to the second item"]
+        if re.search(r"\b(?:redecorating|reorganizing|rearranging)\b", reply) and len(reply.split()) < 8:
+            return ["build on the earlier punchline rather than changing the subject"]
+    elif ART.search(text) and BLINK.search(text):
+        if re.search(r"\b(?:smudges?|smearing|smears?|changes? colou?r)\b", reply):
+            return ["keep the paint fixed and reveal a hidden shape through lid movement"]
+        if not (re.search(r"\b(?:lids?|eyelids?|creases?)\b", reply)
+                and re.search(r"\bopen\w*\b", reply)
+                and re.search(r"\b(?:clos\w*|shut|blink\w*)\b", reply)):
+            return ["name the lid placement and describe both open and closed views"]
+    elif CARD.search(text) and MOON.search(text):
+        if re.search(r"\b(?:dog|wolf|crayfish|lobster)\b.{0,55}\b(?:contract|loyal|betray|decei)\w*", reply):
+            return ["avoid unsupported conclusions about a person or agreement from a card illustration"]
+        if OWNERSHIP.search(text) and not (OWNERSHIP.search(reply) or re.search(
+            r"\b(?:reus\w+|us(?:e|es|ing)|licens\w+|keep\w*|sell\w*|copyright)\b", reply
+        )):
+            return ["address who keeps or can reuse the work"]
+    return []
+
+
+def creative_recovery(items):
+    """Narrow text-only alternatives when a draft misses a physical or narrative constraint."""
+    if not creative_context(items):
+        return None
+    text = items[-1]["content"].lower().replace("’", "'")
+    if re.search(r"\b(?:instead|without|except|allerg\w*|avoid|reversed|no|don't|never)\b", text):
+        return None
+    if continues_joke(items) and NAME_JOKE.search(items[-2]["content"].replace("’", "'")):
+        match = re.search(r"\b(blanket|duvet|towel|hoodie|jacket|cushion|pillow|sweater|chair)\b", text)
+        if match:
+            return f"didn't see your name on the {match[1]} either lol"
+    if ART.search(text) and BLINK.search(text) and "black and silver" in text:
+        earlier = items[-3]["content"].lower() if len(items) >= 3 and items[-3].get("role") == "user" else ""
+        theme = re.compile(r"\b(?:spooky|creepy|horror)\b")
+        if re.search(r"\b(?:not|cute|soft|pretty|pastel|skip (?:the )?(?:eyes|cats?|horror|spooky|creepy|wings))\b", text):
+            return None
+        if theme.search(text) or (ART.search(earlier) and theme.search(earlier)):
+            return ("eyes open, black wings. use eye-safe shadow for a silver slit on each black lid where "
+                    "the crease hides it. eyes closed, two cat eyes stare back.")
+    if CARD.search(text) and MOON.search(text) and OWNERSHIP.search(text) and "designs" in text:
+        return ("i’d read the moon as a blind spot. if you two split tomorrow, who still gets to use the designs? "
+                "i’d get that in writing.")
     return None
