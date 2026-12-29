@@ -149,6 +149,9 @@ def voice_for(items):
         cues.append("Celebrate the specific win with real enthusiasm. Let the good news have its moment.")
     elif not mode and not detail and not continues_joke(items) and re.search(r"\b(?:boring|tease|impress|flirt|intimidating|make me laugh|roast|prove me wrong|lmao|lol)\b", text):
         cues.append("If playful, find one absurd detail or flip the premise with a dry comeback. Tease the situation. Use one quick line, ideally under 15 words. Find the contradiction in their last few words. Let an understatement land without announcing the joke. Stop at the punchline. Never turn vulnerability into a joke.")
+    if not mode and not detail and not SPACE.search(text) and not HURT.search(text) and not continues_joke(items):
+        if re.search(r"\b(?:so much for|well that|guess who|tell me why|plot twist|joke.s on me|apparently)\b", text):
+            cues.append("If they're laughing at a reversal, notice what backfired. React to it like a friend in one quick text. Skip advice unless requested.")
     if not SPACE.search(text) and not HURT.search(text):
         if re.search(r"\b(?:hear me out|weird theory|i wonder|random thought|down a rabbit hole)\b", text):
             cues.append("Pick the oddest part of their idea. Offer one testable explanation or a curious connection and mark speculation clearly.")
@@ -305,9 +308,13 @@ def cadence(text, mode):
     if CARD.search(text):
         return "Connect the card image to one concrete possibility. Separate symbolism from prediction. Skip the motivational ending."
     if JOKE.search(text):
-        return ("Deliver a deadpan punchline in the speaker's own voice. No explanation. "
-                "For a pet, sound like a stubborn roommate texting back. No courtroom language, elaborate excuses or addressing someone as human. "
-                "For a late reply, joke about the delay instead of pretending to be devastated.")
+        if ROAST.search(text):
+            return "Keep it deadpan. Tease one real detail. Skip wordplay and fake praise."
+        if DELAY.search(text):
+            return "One deadpan outgoing text. Underplay the delay."
+        if PET.search(text) and not OFFICE_STYLE.search(text):
+            return "One deadpan comeback in 3 to 9 words, no quote marks. Sound like a stubborn roommate."
+        return "Deliver a deadpan punchline in the requested voice. No explanation."
     if ART.search(text) and BLINK.search(text):
         return "Show how the illusion works in two short sentences."
     if ART.search(text):
@@ -350,6 +357,9 @@ def dialogue_hint(text, mode):
         if DELAY.search(text):
             return ("They ignored the user. Write the user's outgoing text to the person who went silent. "
                     "The joke is how long THEY took to reply. Use the sender’s own greeting against them in a believable text. Keep the actual timeline. No quotation marks.")
+        if PET.search(text) and not OFFICE_STYLE.search(text):
+            return ("Text back as the pet. Pick the detail that made the thing irresistible. "
+                    "Blame the person for making it that tempting. Use tiny everyday words.")
         return ("Speak as the character in first person. Find the absurd loophole in this specific action. "
                 "Skip narration, corporate language and stock punchlines.")
     if ART.search(text):
@@ -431,7 +441,7 @@ def office_jargon(text, reply):
         return False
     return bool(re.search(
         r"\b(?:optimi[sz]\w*|reassigning ownership|synergy|workflow|productivity|innovation|workspace|"
-        r"streamlin\w*|leverag\w*|efficiency)\b", reply, re.I
+        r"streamlin\w*|leverag\w*|efficiency|textiles|reorgani[sz]\w*|(?:feline|canine) (?:comfort|needs|rights))\b", reply, re.I
     ))
 
 
@@ -456,7 +466,7 @@ def creative_context(items):
         if NAME_JOKE.search(previous):
             return ("The speaker's rule was that an unlabeled thing is fair game. Apply that same "
                     "rule to the new item with a name or label joke. Use a fragment, no recap.")
-        return ("Reuse one distinctive word from your previous punchline. Apply its logic to the "
+        return ("Keep the same speaker. Take your last excuse one step further using the "
                 "new detail as if it were perfectly reasonable. No unrelated excuse.")
     if ART.search(text) and BLINK.search(text) and re.search(r"\b(?:illusion|reveal|idea|effect|changes?|transform\w*)\b", text, re.I):
         return ("A blink hides or reveals part of a design. Place the hidden motif on the moving "
@@ -502,8 +512,8 @@ def creative_issues(items, answer):
         return ["tease the situation without insulting the maker or dismissing their effort"]
     setup = joke_setup(items)
     if JOKE.search(setup) and PET.search(setup) and not OFFICE_STYLE.search(setup + " " + text):
-        if plain_pet(setup + " " + text, reply) or office_jargon(setup + " " + text, reply) or len(reply.split()) > 14:
-            return ["one short pet excuse in plain words using the actual mischief"]
+        if plain_pet(setup + " " + text, reply) or office_jargon(setup + " " + text, reply) or len(reply.split()) > 12:
+            return ["answer as the pet in under ten words. turn the blame around. skip fancy words"]
     if not creative_context(items):
         return []
     if continues_joke(items):

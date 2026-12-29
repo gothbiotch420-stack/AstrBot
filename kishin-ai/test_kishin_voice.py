@@ -555,3 +555,18 @@ class Voice(unittest.TestCase):
         with patch.dict(chat.__globals__, {"model_completion": model, "persona_read": lambda _: [], "calls": []}):
             self.assertIn("preheat", chat([{"role": "user", "content": prompt}]))
         self.assertEqual(model.call_count, 1)
+
+    def test_natural_jokes_and_pivot(self):
+        from kishin_voice import creative_issues, cadence, continues_joke
+        prompts = {name: text for name, text, _ in check_voice.HUMOR_CASES}
+        turns = [{"role":"user", "content": prompts["cat"]}]
+        bad = "i'm not stealing, i'm just reorganizing the laundry room's textiles for feline comfort."
+        self.assertTrue(creative_issues(turns, bad))
+        self.assertFalse(creative_issues(turns, "so why'd you warm them up?"))
+        self.assertNotIn("pet", cadence(prompts["late"], ""))
+        self.assertNotIn("delay", cadence(prompts["cat"], ""))
+        self.assertIn("backfired", cue(prompts["receipt"]))
+        prior = [{"role":"user", "content":prompts["bag"]}, {"role":"assistant","content":"free bed with purchase."}]
+        self.assertTrue(continues_joke(prior + [{"role":"user","content":prompts["bag2"]}]))
+        self.assertNotIn("backfired", cue(prompts["pivot"], *prior))
+        self.assertIn("effort or loss", cue(prompts["pivot"], *prior))

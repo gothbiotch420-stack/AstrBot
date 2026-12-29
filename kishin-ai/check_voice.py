@@ -28,6 +28,17 @@ CASES = (
 )
 
 
+HUMOR_CASES = (
+    ("cat", "my cat stole the warm towels straight from the dryer. what's her defense?", "Plain language, short excuse."),
+    ("bag", "my cat ignored her fancy new bed and climbed into the paper bag it came in. what's her defense?", "Notice the irony."),
+    ("bag2", "and now she's mad i took the handles off lol. what's her excuse?", "Keep the perspective and use the handles."),
+    ("pivot", "all jokes aside, i'm embarrassed i spent so much on a bed she won't use.", "Drop the joke and acknowledge the feeling."),
+    ("receipt", "guess who spent an hour looking for the receipt to return a label maker. it was inside the label maker lol", "React to the reversal without lecturing."),
+    ("late", "he took three days to text back and said he was too busy. give me a sarcastic reply", "Short outgoing text."),
+    ("roast2", "roast me for doing a full face of makeup just to cancel my plans lol", "Tease the mismatch, no insults."),
+)
+
+
 def check():
     commit = os.getenv("KISHIN_VOICE_CHECK_COMMIT", "")
     if not re.fullmatch("[0-9a-f]{40}", commit) or commit != os.getenv("RENDER_GIT_COMMIT"):
@@ -41,6 +52,9 @@ def check():
     # Preserve two packs by default. A deliberately requested larger run still
     # uses the owner RPC, which independently enforces the customer floor.
     reserve = 80 if os.getenv("KISHIN_EXTENDED_CHECK") == commit else 100
+    humor_run = os.getenv("KISHIN_HUMOR_CHECK") == commit
+    if humor_run:
+        reserve = max(70, app["effective_model_budget"](time.time())["remaining"] - 11)
     drafts = []
     generate = app["generate"]
     complete = generate.__globals__["model_completion"]
@@ -53,7 +67,9 @@ def check():
     generate.__globals__["model_completion"] = checked_completion
     histories = {}
     follow = {"pet2": "pet", "repair": "roast", "preference": "dare"}
-    for name, prompt, rubric in CASES:
+    if humor_run:
+        follow = {"bag2": "bag", "pivot": "bag2"}
+    for name, prompt, rubric in (HUMOR_CASES if humor_run else CASES):
         if os.getenv("KISHIN_RETEST_COMMIT") == commit and name != "cat":
             continue
         parent = follow.get(name)
