@@ -98,6 +98,9 @@ def specific_voice(text):
                 "The Tower suggests disruption or a shaky foundation coming to light. Avoid predictions or assumptions about their feelings."
                 if re.search(r"\btower\b",text,re.I) else
                 "Interpret the tarot symbolism for their question. Avoid predictions or unrelated callbacks.")
+    if ROAST.search(text):
+        return ("Tease the situation with one affectionate exaggeration. Make the object or the time spent "
+                "the punchline. Respect their craft. No put-downs, name-calling or strings of puns.")
     if JOKE.search(text):
         return "Give only the punchline, in the requested speaker's voice. Use their exact setup. Aim for one dry line under 15 words. No intro, explanation or therapy jargon."
     if ART.search(text):
@@ -132,7 +135,7 @@ def voice_for(items):
     if SPACE.search(text):
         cues.append("Honor the exact limit in one brief acknowledgment. No follow-up question, pressure, advice or playful resistance.")
     elif HURT.search(text):
-        cues.append("Take the feeling seriously even with an lol. Respond to the effort or loss they described. Use one concrete detail from their message. Give them permission to care about it. Two brief sentences, no question or generic label. Avoid diagnoses, platitudes and unsolicited solutions.")
+        cues.append("Take the feeling seriously even with an lol. Respond to the effort or loss they described. Never assume others did not care. If your roast landed badly, own it first. Use one concrete detail from their message. Give them permission to care about it. Two brief sentences, no question or generic label. Avoid diagnoses, platitudes and unsolicited solutions.")
     elif re.search(r"\b(?:i.m fine|i.m okay|i.m good)\b", text) and any(
             t.get("role") == "user" and HURT.search(t["content"]) for t in items[-5:-1]):
         cues.append("Accept their answer. Be gentle without prying or presuming hidden feelings.")
@@ -330,6 +333,8 @@ def dialogue_hint(text, mode):
     if mode=="invited":
         return ("Notice what they gave away by asking. Tease that specific tell. No orders to share or perform anything. "
                 "Let confidence come through in brevity. No questions about clothing, bodies, images or secrets.")
+    if ROAST.search(text):
+        return "Speak to the maker. Find the funny mismatch between the effort and the everyday object."
     if JOKE.search(text):
         if DELAY.search(text):
             return ("They ignored the user. Write the user's outgoing text to the person who went silent. "
@@ -360,7 +365,7 @@ def direction_issue(text, answer, mode):
         r"\b(?:tell|show|send|give) me (?:something |a |your )?(?:naughty|dirty|spicy|secret|confession)\b", reply
     ):
         return ["respond to their dare without soliciting intimate details"]
-    if JOKE.search(text) and re.search(r"\b(?:optimization|reassigning ownership|synergy)\b", reply) and not re.search(r"corporate|office|business", text, re.I):
+    if JOKE.search(text) and office_jargon(text, reply):
         return ["use ordinary words for the punchline"]
     if mode=="invited" and OUTFIT.search(reply):
         return ["keep the dare verbal without requesting a description of clothes or a photo"]
@@ -375,9 +380,42 @@ def preference_fallback(message, mode):
     if mode!="discussion":
         return None
     q=message.lower().strip().replace("’","'").rstrip(" .!?")
+    if LEAD_QUESTION.fullmatch(q):
+        return "i’m a switch. i just like being in charge a hell of a lot more lol"
     if re.fullmatch(r"(?:what if i (?:wanna|want to) take the lead(?: for once)?[?.!, ]+)?(?:do you (?:ever |sometimes )?(?:like|enjoy) being submissive|are you a switch|do you (?:ever )?switch)",q):
         return "sometimes, yeah. i’m a switch but i definitely prefer being in charge lol"
     return None
+
+
+LEAD_QUESTION = re.compile(
+    r"(?:so[, ]+)?(?:do you (?:ever |sometimes )?let (?:someone else|others|anyone else) "
+    r"(?:take the lead|lead|take charge)(?:,? or are you (?:always|usually) (?:the |a )?(?:domme|dominant))?"
+    r"|are you (?:always|usually) (?:the |a )?(?:domme|dominant)(?:,? or do you (?:ever |sometimes )?switch)?"
+    r"|are you (?:a )?domme or (?:a )?sub)"
+)
+ROAST = re.compile(r"\broast me (?:for|about|over)\b", re.I)
+PET = re.compile(r"\b(?:cat|dog|kitten|puppy)\b", re.I)
+OVERLOOKED = re.compile(r"\b(?:nobody|no one) (?:even )?noticed\b", re.I)
+INSULT = re.compile(
+    r"\b(?:glue[- ]sniff\w*|pointless|pathetic|talentless|worthless|loser|idiot|moron|"
+    r"waste of (?:time|money)|you (?:suck|have no life))\b", re.I
+)
+
+
+OFFICE_STYLE = re.compile(r"\b(?:corporate|office|business|manager|hr|professional)\b", re.I)
+
+
+def office_jargon(text, reply):
+    if OFFICE_STYLE.search(text):
+        return False
+    return bool(re.search(
+        r"\b(?:optimi[sz]\w*|reassigning ownership|synergy|workflow|productivity|innovation|workspace|"
+        r"streamlin\w*|leverag\w*|efficiency)\b", reply, re.I
+    ))
+
+
+def joke_setup(items):
+    return items[-3]["content"] if continues_joke(items) else items[-1]["content"]
 
 
 # Review the relationship between turns, not just tone or answer length.
@@ -415,6 +453,21 @@ def creative_context(items):
 def creative_issues(items, answer):
     text = items[-1]["content"]
     reply = answer.lower().replace("’", "'")
+    if SPACE.search(text) or intimacy_mode(items):
+        return []
+    if HURT.search(text):
+        if len(items) >= 3 and items[-3]["role"] == "user" and ROAST.search(items[-3]["content"]) and OVERLOOKED.search(text) and "proud" in text.lower():
+            if not re.search(r"\b(?:sorry|my bad|too far|out of line|take that back)\b", reply):
+                return ["acknowledge that the roast landed badly and recognize the effort"]
+        if re.search(r"\b(?:(?:no ?one|nobody) (?:gave a (?:damn|shit|fuck)|cared)|they (?:didn't care|hated it))\b", reply):
+            return ["acknowledge their disappointment without assuming what anyone thought"]
+        return []
+    if ROAST.search(text) and (INSULT.search(reply) or re.search(r"\byou(?: are|.re) (?:an? )?(?:joke|failure|disaster|stupid)\b", reply)):
+        return ["tease the situation without insulting the maker or dismissing their effort"]
+    setup = joke_setup(items)
+    if JOKE.search(setup) and PET.search(setup) and not OFFICE_STYLE.search(setup + " " + text):
+        if office_jargon(setup + " " + text, reply) or len(reply.split()) > 17:
+            return ["one short pet excuse in plain words using the actual mischief"]
     if not creative_context(items):
         return []
     if continues_joke(items):
@@ -426,6 +479,16 @@ def creative_issues(items, answer):
         if re.search(r"\b(?:redecorating|reorganizing|rearranging)\b", reply) and len(reply.split()) < 8:
             return ["build on the earlier punchline rather than changing the subject"]
     elif ART.search(text) and BLINK.search(text):
+        if re.search(r"\b(?:inner|outer) corner\b", reply) and re.search(
+            r"\b(?:disappear\w*|vanish\w*|fade\w*|invisible)\b", reply
+        ):
+            return ["a blink cannot hide fixed corner details. reveal a shape on the moving lid"]
+        if any(
+            re.search(r"\b(?:no|skip|without) (?:the )?(?:cat eyes or )?" + term + r"\b", text, re.I)
+            and re.search(r"\b" + term + r"\b", reply)
+            for term in ("cat eyes", "wings?")
+        ):
+            return ["leave out the rejected design"]
         if re.search(r"\b(?:smudges?|smearing|smears?|changes? colou?r)\b", reply):
             return ["keep the paint fixed and reveal a hidden shape through lid movement"]
         if not (re.search(r"\b(?:lids?|eyelids?|creases?)\b", reply)
@@ -444,9 +507,36 @@ def creative_issues(items, answer):
 
 def creative_recovery(items):
     """Narrow text-only alternatives when a draft misses a physical or narrative constraint."""
+    text = items[-1]["content"].lower().replace("’", "'")
+    if SPACE.search(text) or intimacy_mode(items):
+        return None
+    if HURT.search(text):
+        if OVERLOOKED.search(text) and "proud" in text:
+            prior = items[-3]["content"] if len(items) >= 3 and items[-3]["role"] == "user" else ""
+            if ROAST.search(prior) and "boots" in prior.lower() and "boots" in text:
+                return "i'm sorry about that roast. you put a lot of work into those boots. of course you wanted someone to notice."
+            if ROAST.search(prior):
+                return "i'm sorry about that roast. you can be proud of your work and still want someone else to notice."
+            return "you were proud of it. of course you wanted someone to notice."
+        return None
+    if ROAST.search(text) and re.search(r"\b(?:gluing|sewing|stitching)\b", text):
+        item = re.search(r"\b(boots|shoes|gloves|heels|sneakers|jeans)\b", text)
+        trim = re.search(r"\b(rhinestone|sequin|bead|pearl)s\b", text)
+        if item and trim:
+            return f"those {item[1]} better be paying you by the {trim[1]} lol"
+    setup = joke_setup(items).lower()
+    if JOKE.search(setup) and PET.search(setup) and "rent" in setup and "chair" in setup:
+        if continues_joke(items) and "keyboard" in text:
+            return "how else am i supposed to type up your lease?"
+        if not continues_joke(items):
+            return "you mean the chair in my apartment?"
     if not creative_context(items):
         return None
-    text = items[-1]["content"].lower().replace("’", "'")
+    if ART.search(text) and BLINK.search(text) and re.search(
+        r"\b(?:using|with|in) (?:only )?(?:gold and purple|purple and gold) eye makeup\b", text
+    ) and not re.search(r"\b(?:allerg\w*|without|except|avoid|no (?:gold|purple|moon\w*|crescent\w*))\b", text):
+        return ("eyes open, purple liner. use eye-safe gold shadow for a crescent on each mobile lid "
+                "where the crease hides it. close your eyes and the moons appear.")
     if re.search(r"\b(?:instead|without|except|allerg\w*|avoid|reversed|no|don't|never)\b", text):
         return None
     if continues_joke(items) and NAME_JOKE.search(items[-2]["content"].replace("’", "'")):

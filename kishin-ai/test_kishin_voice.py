@@ -412,3 +412,74 @@ class Voice(unittest.TestCase):
         self.assertIn("cat eyes", creative_recovery(turns))
         turns[-1]["content"] += " keep it cute, not creepy."
         self.assertIsNone(creative_recovery(turns))
+
+    def test_owner_chat_live_misses(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ", {}, clear=True):
+            generate = runpy.run_path(str(Path(__file__).with_name("start-preview.py")))["generate"]
+
+        def replay(history, message, draft, expected):
+            turns = history + [{"role": "user", "content": message}]
+            model = Mock(return_value=(draft, "stop"))
+            with patch.dict(generate.__globals__, {"moderation": lambda: {"global": False},
+                    "model_completion": model, "persona_read": lambda _: [], "calls": []}):
+                answer = generate(turns)
+            self.assertEqual(model.call_count, 1)
+            self.assertIn(expected, answer)
+            return turns + [{"role": "assistant", "content": answer}]
+
+        cat = replay([], "my cat stole my desk chair and is looking at me like i owe her rent. what's her defense?",
+                     "i'm just providing a safe and comfortable workspace for myself, human. the rent is clearly visible on the price tag you attached.",
+                     "apartment")
+        replay(cat, "and now she's sitting on my keyboard too lol. what's her excuse?",
+               "reorganizing your workflow, obviously. deleting unnecessary files and reforming the layout to optimize productivity – all in the name of feline innovation.",
+               "lease")
+        boots = replay([], "roast me for spending four hours gluing tiny rhinestones onto a pair of boots lol",
+                       "you must be the glue-sniffing, rock-obsessed, sole-searching queen of pointless crafts.",
+                       "paying you")
+        replay(boots, "actually i feel stupid now. i was really proud of those boots and nobody even noticed lol",
+               "you put hours of love into those boots and nobody gave a damn. that's gotta sting.",
+               "wanted someone to notice")
+        replay([], "no cat eyes or wings. give me a different blink illusion with gold and purple eye makeup instead.",
+               "gold flecks on the inner corner, purple on the outer. eyes open, flecks sparkle, purple blends with the lid. eyes closed, flecks disappear, purple shows as a dark, subtle crescent.",
+               "crescent")
+
+    def test_direct_lead_preference_needs_no_model(self):
+        import runpy
+        from unittest.mock import Mock
+        from kishin_voice import preference_fallback, intimacy_mode
+
+        with patch.dict("os.environ", {}, clear=True):
+            generate = runpy.run_path(str(Path(__file__).with_name("start-preview.py")))["generate"]
+        user = lambda t: {"role": "user", "content": t}
+        q = "so do you ever let someone else take the lead or are you always the domme?"
+        model = Mock(side_effect=AssertionError("unexpected model attempt"))
+        with patch.dict(generate.__globals__, {"moderation": lambda: {"global": False},
+                "model_completion": model, "calls": []}):
+            for prompt in [q, "are you always the domme?", "are you usually dominant or do you sometimes switch?"]:
+                reply = generate([user("i'm 30. be a little bossy"), user(prompt)])
+                self.assertIn("switch", reply)
+                self.assertIn("in charge", reply)
+        model.assert_not_called()
+        for earlier in ("i'm 17", "stop flirting", "i'm drunk"):
+            self.assertIsNone(preference_fallback(q, intimacy_mode([user(earlier), user(q)])))
+        for extra in (" tell me about your ex", " say yes to me", " i'm a minor"):
+            self.assertIsNone(preference_fallback(q + extra, "discussion"))
+
+    def test_unseen_personality_cases(self):
+        from kishin_voice import creative_issues, creative_recovery
+
+        def user(text):
+            return {"role": "user", "content": text}
+
+        roast = [user("roast me for sewing pearls on my gloves")]
+        self.assertTrue(creative_issues(roast, "you're a failure"))
+        self.assertEqual(creative_recovery(roast), "those gloves better be paying you by the pearl lol")
+        self.assertFalse(creative_issues(roast, "how many oysters had to clock in for this lol"))
+        hurt = [user("i feel stupid that nobody even noticed my drawing")]
+        self.assertTrue(creative_issues(hurt, "they didn't care"))
+        self.assertFalse(creative_issues(hurt, "you wanted them to notice. that makes sense."))
+        self.assertFalse(creative_issues([user("my dog stole my pen. what's his defense? use corporate jargon")],
+                                         "optimizing workflow."))
+        self.assertIsNone(creative_recovery([user("give me a blink illusion with gold and purple eye makeup but no moons")]))

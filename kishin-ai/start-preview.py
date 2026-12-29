@@ -649,8 +649,10 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     special = bool(reflection or exploration or research or review_stage)
     latest = str(items[-1].get("content", ""))
     if not special:
-        from kishin_voice import service_reply
+        from kishin_voice import service_reply, intimacy_mode, preference_fallback, LEAD_QUESTION
         local_reply = service_reply(items, memory) or offline_reply(latest, memory)
+        if local_reply is None and LEAD_QUESTION.fullmatch(latest.lower().strip().rstrip(" .!?")):
+            local_reply = preference_fallback(latest, intimacy_mode(items))
         if local_reply is not None:
             return local_reply
     now=time.time()
