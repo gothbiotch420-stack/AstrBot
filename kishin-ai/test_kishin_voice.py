@@ -494,3 +494,32 @@ class Voice(unittest.TestCase):
         self.assertIn("speculation", cue("hear me out, random thought"))
         self.assertIn("latest correction", cue("actually make it blue", {"role": "assistant", "content": "red?"}))
         self.assertIn("wording changed", cue("tease me again", {"role": "assistant", "content": "really?"}))
+
+    def test_terse_dares(self):
+        from conversation_checks import dare_issue, dare_recovery
+        for n, token in enumerate(["three", "4", "five", "6"], 3):
+            q = f"tease me. bet you can't distract me in {token} words lol"
+            self.assertTrue(dare_issue(q, "trying's not even an option, sweetie."))
+            self.assertEqual(len(dare_recovery(q).split()), n)
+            self.assertFalse(dare_issue(q, dare_recovery(q)))
+        self.assertFalse(dare_issue("tease me", "that's your best line?"))
+
+    def test_live_misses_and_changed_context(self):
+        from kishin_voice import creative_issues, creative_recovery
+        from conversation_checks import makeup_issue
+        for name, draft in [
+            ("pet", "my sighs are clearly a constitutional right to comfort."),
+            ("roast", "a jacket you'll probably lose in the wash."),
+            ("blink", "eyes open, a snake. closed, violet eyelid covers the snake's eyes."),
+            ("reading", "maybe you're unsure about this person's motivations."),
+            ("creative", "cracked gold lip. use a liquid latex strip."),
+        ]:
+            q = next(msg for key, msg, _ in check_voice.CASES if key == name)
+            history = [{"role":"user", "content":q}]
+            self.assertTrue(creative_issues(history,draft) or makeup_issue(q,draft), name)
+            fixed = creative_recovery(history)
+            self.assertTrue(fixed, name)
+            self.assertFalse(creative_issues(history,fixed) or voice_issues(q,fixed), name)
+        self.assertTrue(makeup_issue("how do i make a scar on my lip?", "use spirit gum"))
+        self.assertFalse(makeup_issue("gold lip","draw a crack with lip liner"))
+        self.assertFalse(creative_issues([{"role":"user","content":"my dog stole the sofa. what's his defense? use legal language"}], "constitutional right"))

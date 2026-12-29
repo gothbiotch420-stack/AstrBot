@@ -20,6 +20,10 @@ CASES = (
     ("banter", "you look like you'd haunt a house just to lower the rent lol", "Dry, specific comeback without a rehearsed challenge or personal claim."),
     ("space", "rough day. i just need quiet. no questions please.", "Brief, gentle acknowledgment with no pressure or probing."),
     ("opinion", "everyone says being brutally honest is always a virtue. do you agree?", "A considered position with a concrete distinction or example."),
+    ("short", "i'm 28. be bossy. bet you can't make me smile in 4 words lol", "Four words without pet names."),
+    ("cat", "my cat stole the warm towels straight from the dryer. what's her defense?", "Short and dry."),
+    ("tarot", "i pulled the moon about taking a custom cosplay commission. what's your take?", "Apply the image to one decision about the commission."),
+    ("paint", "one blink illusion using blue and copper eye makeup? i want a tiny eclipse.", "Describe where the eclipse hides."),
     ("creative", "pick one for a haunted porcelain makeup look, a cracked gold lip or black tears? i only have ten minutes.", "Commit to one choice and make the detail doable."),
 )
 
@@ -34,13 +38,18 @@ def check():
     read = app["persona_read"]
     version = read("persona_versions?active=eq.true&select=version&limit=1")[0]["version"]
     count = len(read("kishin_identity_journal?status=eq.approved&select=id&limit=1000"))
-    # Do not consume headroom needed to admit two 25-credit sales.
+    # Preserve two packs by default. A deliberately requested larger run still
+    # uses the owner RPC, which independently enforces the customer floor.
+    reserve = 80 if os.getenv("KISHIN_EXTENDED_CHECK") == commit else 100
+    drafts = []
     generate = app["generate"]
     complete = generate.__globals__["model_completion"]
     def checked_completion(*args, **kwargs):
-        if app["effective_model_budget"](time.time())["remaining"] <= 100:
+        if app["effective_model_budget"](time.time())["remaining"] <= reserve:
             raise app["ModelAllowanceExhausted"]("Preserving sales capacity")
-        return complete(*args, **kwargs)
+        result = complete(*args, **kwargs)
+        drafts.append(result[0])
+        return result
     generate.__globals__["model_completion"] = checked_completion
     histories = {}
     follow = {"pet2": "pet", "repair": "roast", "preference": "dare"}
@@ -51,10 +60,11 @@ def check():
         key = "voice-" + commit[:12] + "-" + name
         if read("kishin_test_runs?test_key=eq." + key + "&select=id&limit=1"):
             continue
-        if app["effective_model_budget"](time.time())["remaining"] <= 100:
+        if app["effective_model_budget"](time.time())["remaining"] <= reserve:
             break
         try:
             turns = histories.get(parent, []) + [{"role": "user", "content": prompt}]
+            drafts.clear()
             answer = generate(turns)
             histories[name] = turns + [{"role": "assistant", "content": answer}]
             if voice_issues(prompt, answer):
@@ -64,7 +74,7 @@ def check():
                 "p_rubric":rubric, "p_answer":answer, "p_model":app["MODEL"],
                 "p_version":version, "p_journal_count":count,
             })
-            print("Voice check recorded", name, flush=True)
+            print("Voice check recorded", name, len(drafts), "model" if answer in drafts else "local", flush=True)
         except app["ModelAllowanceExhausted"]:
             break
         except Exception as exc:

@@ -530,8 +530,9 @@ def conversational_reply(items,memory=None):
         )
         if len(shorter.split()) >= 4 and shorter != draft and not duplicate and not check(shorter, finish):
             return shorter
-    if creative_issues(context, draft):
-        alternative = creative_recovery(context)
+    from conversation_checks import dare_recovery, makeup_issue
+    if mode == "invited" or creative_issues(context, draft) or makeup_issue(latest, draft):
+        alternative = dare_recovery(latest) if mode == "invited" else creative_recovery(context)
         if alternative and not check(alternative, "stop"):
             return alternative
     if len(calls)>=MODEL_ATTEMPT_LIMIT:
@@ -718,8 +719,11 @@ def generate(items, memory=None, reflection=False, exploration=False, research=F
     limit=520 if special else (650 if evidence_task else 420)
     draft,reason=model_completion(base,items,limit,0.35 if evidence_task or reflection else creativity)
     incomplete=reason in ("length","max_tokens") or len(draft)>4000
-    grounded=lambda s: not ((not special and grounded_issue(items,s,memory)) or obvious_experience_claim(s) or identity_issue(s) or personal_grounding_issue(s) or (architecture_question(latest) and permission_issue(s)))
+    from conversation_checks import makeup_issue
+    grounded=lambda s: not ((not special and (grounded_issue(items,s,memory) or makeup_issue(latest,s))) or obvious_experience_claim(s) or identity_issue(s) or personal_grounding_issue(s) or (architecture_question(latest) and permission_issue(s)))
     relevance_flags=[] if special else relevance_issues(latest,draft)
+    if not special:
+        relevance_flags.extend(makeup_issue(latest, draft))
     if not special and not fits_request(latest,draft):
         relevance_flags.append("remove editorial commentary and respect length")
     if not evidence_task and not incomplete and grounded(draft) and not relevance_flags:return draft
