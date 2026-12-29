@@ -574,7 +574,7 @@ def creative_recovery(items):
             return f"those {item[1]} better be paying you by the {trim[1]} lol"
     setup = joke_setup(items).lower()
     if JOKE.search(setup) and PET.search(setup) and "warm" in setup and "towels" in setup and not continues_joke(items):
-        return "you literally preheated my bed."
+        return "then why'd you preheat them for me?"
     if JOKE.search(setup) and PET.search(setup) and re.search(r"\b(?:couch|sofa)\b", setup):
         if continues_joke(items) and re.search(r"\b(?:quilt|blanket|throw)\b", text):
             return "you wanted me to move. i moved under it."

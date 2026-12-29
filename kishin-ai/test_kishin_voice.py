@@ -544,3 +544,14 @@ class Voice(unittest.TestCase):
             fixed = creative_recovery(turns)
             self.assertTrue(fixed, name)
             self.assertFalse(creative_issues(turns, fixed) or voice_issues(prompts[name], fixed), name)
+
+    def test_pet_reply_passes_full_identity_review(self):
+        import runpy
+        from unittest.mock import Mock
+        with patch.dict("os.environ", {}, clear=True):
+            chat = runpy.run_path(str(Path(__file__).with_name("start-preview.py")))["conversational_reply"]
+        prompt = next(q for name, q, _ in check_voice.CASES if name == "cat")
+        model = Mock(return_value=("i was just conducting quality control.", "stop"))
+        with patch.dict(chat.__globals__, {"model_completion": model, "persona_read": lambda _: [], "calls": []}):
+            self.assertIn("preheat", chat([{"role": "user", "content": prompt}]))
+        self.assertEqual(model.call_count, 1)
