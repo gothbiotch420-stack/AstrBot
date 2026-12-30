@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Meet KISHIN AI</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#100d11;color:#e6e1e7;font:17px/1.55 system-ui;min-height:100svh;display:grid;place-items:center}main{padding:32px 24px;width:min(100%,545px)}header{letter-spacing:.22em;font-size:12px;color:#f5a5af}h1{font:normal clamp(44px,9vw,68px)/1.04 Georgia;margin:28px 0}em{color:#f5a5af}p{color:#e6e1e7}blockquote{margin:26px 0;padding:16px 20px;border-left:2px solid #f5a5af;background:#f5a5af0d}a{display:block;border-radius:32px;text-align:center;text-decoration:none;background:#f5a5af;color:#100d11;padding:15px;font-weight:700}small{display:block;font-size:14px;color:#e6e1e7;margin:14px 0}a:hover{background:#e6e1e7}
+</style>
+<main><header>KISHIN AI　✦　18+</header>
+<h1>go ahead.<br><em>ask me.</em></h1>
+<p>Meet Kishin Kijo’s AI persona. Bring a makeup idea, a chaotic question, or a little attitude.</p>
+<blockquote>“give me a villain look using only black liner and the glitter I’m still finding from last week.”</blockquote>
+<p>Choose a display name and enter your email on the next page. You’ll get a link to set your password.</p>
+<a href="https://kishin-ai.onrender.com/join">Create my account →</a>
+<small id="status" role="status">The signup page can take about a minute to wake up. If you see Render’s loading screen, keep the tab open.</small>
+</main>
+<script>
+if(location.protocol==='https:'){
+const link=document.querySelector('a'),statusLine=document.getElementById('status');
+fetch(link.href,{mode:'no-cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'}).catch(()=>{
+statusLine.textContent='The early connection failed. You can still open signup directly. Allow about a minute for it to load.';
+});
+}
+</script></html>
