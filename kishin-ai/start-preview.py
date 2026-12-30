@@ -8,7 +8,8 @@ SANDBOX_CHECKOUT = True
 from pathlib import Path
 from urllib.parse import urlsplit, urlencode
 from html import unescape
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import BoundedSemaphore, Lock
 
 ROOT = Path(__file__).resolve().parent
 PASSWORD = os.environ.get("KISHIN_TEST_PASSWORD", "")
@@ -968,7 +969,7 @@ def model_completion(prompt,items,max_tokens,temperature,*,model=MODEL):
     )
     if reserved is False:
         if not customer and not preview_customer.get():
-            # A declined reservation did not use the provider. HTTPServer is serial.
+            # A declined reservation did not use the provider. Application POSTs are serial.
             if calls:
                 calls.pop()
             raise ModelAllowanceExhausted("Owner testing allowance exhausted. Remaining capacity is reserved for customers.")
@@ -996,6 +997,45 @@ def model_completion(prompt,items,max_tokens,temperature,*,model=MODEL):
 
 LOCKED = b"<html><title>KISHIN AI</title><body style='background:#100d11;color:#d0d0d6;font:20px system-ui;text-align:center;padding:3em'><h1>KISHIN AI</h1>Private setup pending. Chat and payments are closed.</body></html>"
 calls = []
+APPLICATION_POST_LOCK = Lock()
+
+
+class PreviewServer(ThreadingHTTPServer):
+    """Bound network workers; keep application mutations serial, not webhooks."""
+
+    request_queue_size = 32
+
+    def __init__(self, *args, **kwargs):
+        self.worker_slots = BoundedSemaphore(16)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self.worker_slots.acquire(blocking=False):
+            # Do not queue an unbounded number of threads on the free instance.
+            self.shutdown_request(request)
+            return
+        try:
+            request.settimeout(15)
+            super().process_request(request, client_address)
+        except BaseException:
+            self.worker_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.worker_slots.release()
+
+    def handle_error(self, request, client_address):
+        # A client may disconnect during a cold start or a long provider call.
+        # The authenticated receipt/ledger remains the authority for recovery.
+        import sys
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class Preview(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -1986,6 +2026,13 @@ class Preview(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlsplit(self.path).path=="/webhooks/square":return self.square_webhook()
         if urlsplit(self.path).path=="/webhooks/paypal":return self.paypal_webhook()
+        # Keep model counters, owner throttles, session and customer mutations
+        # serialized as before. Signed payment webhooks and read-only GETs use
+        # independent workers so a slow model call cannot starve reconciliation.
+        with APPLICATION_POST_LOCK:
+            return self.application_post()
+
+    def application_post(self):
         if urlsplit(self.path).path not in ("/chat","/preview-api","/owner-login"):return self.js(404,{"error":"Not found"})
         if not READY:return self.js(403,{"error":"Private testing is locked"})
         if self.headers.get("Origin")!="https://kishin-ai.onrender.com" or self.headers.get("Content-Type")!="application/json":return self.js(403,{"error":"Invalid origin or content type"})
@@ -2035,4 +2082,4 @@ if __name__=="__main__":
         import subprocess, sys
         subprocess.Popen([sys.executable, str(ROOT / "check_voice.py")])
     Thread(target=lambda: print("Square location check:", check_location(), flush=True), daemon=True).start()
-    HTTPServer(("0.0.0.0",int(os.environ.get("PORT","10000"))),Preview).serve_forever()
+    PreviewServer(("0.0.0.0",int(os.environ.get("PORT","10000"))),Preview).serve_forever()
