@@ -468,10 +468,12 @@ class SquareFlow(unittest.TestCase):
         for kind, event, payment in (
             ("payment.created", "13b867cf-db3d-4b1c-90b6-2f32a9d78124", "KkAkhdMsgzn59SM8A89WgKwekxLZY"),
             ("payment.updated", "6a8f5f28-54a1-4eb0-a98a-3111513fd4fc", "hYy9pRFVxpDsO1FB05SunFWUe9JZY"),
+            ("refund.created", "bc316346-6691-4243-88ed-6d651a0d0c47", "KkAkhdMsgzn59SM8A89WgKwekxLZY_ptNBVqHYxt5gAdfcobBe4u1AZsXhoz06KTtuq9Ls24P"),
+            ("refund.updated", "bc316346-6691-4243-88ed-6d651a0d0c47", "KkAkhdMsgzn59SM8A89WgKwekxLZY_ptNBVqHYxt5gAdfcobBe4u1AZsXhoz06KTtuq9Ls24P"),
         ):
             body, signature = self.notification(
                 type=kind, merchant_id="6SSW7HV8K2ST5", event_id=event,
-                data={"type": "payment", "id": payment},
+                data={"type": kind.split(".")[0], "id": payment},
             )
             lookup = Mock()
             with self.assertRaises(PermissionError):
@@ -490,6 +492,26 @@ class SquareFlow(unittest.TestCase):
         )
         with self.assertRaises(ConnectionError):
             svc.reconcile(body, signature, Mock(), self.rpc)
+        self.rpc.assert_not_called()
+
+    def test_partial_refund_sample_match_cannot_suppress_provider_retries(self):
+        self.request.side_effect = ConnectionError()
+        sample_id = "KkAkhdMsgzn59SM8A89WgKwekxLZY_ptNBVqHYxt5gAdfcobBe4u1AZsXhoz06KTtuq9Ls24P"
+        event_id = "bc316346-6691-4243-88ed-6d651a0d0c47"
+        for merchant, event, kind, ident in (
+            ("MERCHANT123", event_id, "refund", sample_id),
+            ("6SSW7HV8K2ST5", OTHER, "refund", sample_id),
+            ("6SSW7HV8K2ST5", event_id, "payment", sample_id),
+            ("6SSW7HV8K2ST5", event_id, "refund", "REFUND123"),
+        ):
+            with self.subTest(merchant=merchant, event=event, kind=kind, ident=ident):
+                body, signature = self.notification(
+                    type="refund.updated", merchant_id=merchant, event_id=event,
+                    data={"type": kind, "id": ident},
+                )
+                with self.assertRaises(ConnectionError):
+                    svc.reconcile(body, signature, Mock(), self.rpc)
+                self.request.assert_called_with("/v2/refunds/" + ident)
         self.rpc.assert_not_called()
 
     def test_bad_signature_has_no_provider_or_ledger_effect(self):

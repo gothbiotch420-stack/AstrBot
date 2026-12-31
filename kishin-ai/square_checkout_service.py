@@ -304,10 +304,13 @@ def reconcile(raw_body, signature, lookup, rpc):
     samples = {
         "payment.created": ("13b867cf-db3d-4b1c-90b6-2f32a9d78124", "KkAkhdMsgzn59SM8A89WgKwekxLZY"),
         "payment.updated": ("6a8f5f28-54a1-4eb0-a98a-3111513fd4fc", "hYy9pRFVxpDsO1FB05SunFWUe9JZY"),
+        # The console uses the same static refund identity for both event types.
+        "refund.created": ("bc316346-6691-4243-88ed-6d651a0d0c47", "KkAkhdMsgzn59SM8A89WgKwekxLZY_ptNBVqHYxt5gAdfcobBe4u1AZsXhoz06KTtuq9Ls24P"),
+        "refund.updated": ("bc316346-6691-4243-88ed-6d651a0d0c47", "KkAkhdMsgzn59SM8A89WgKwekxLZY_ptNBVqHYxt5gAdfcobBe4u1AZsXhoz06KTtuq9Ls24P"),
     }
     if (
         event.get("merchant_id") == "6SSW7HV8K2ST5"
-        and data.get("type") == "payment"
+        and data.get("type") == ("refund" if refund_event else "payment")
         and samples.get(event["type"]) == (event.get("event_id"), ident)
     ):
         print("Square signed example received:", event["type"], flush=True)
