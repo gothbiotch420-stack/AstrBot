@@ -8,15 +8,15 @@
 <h1>go ahead.<br><em>ask me.</em></h1>
 <p>Meet Kishin Kijo’s AI persona. Bring a makeup idea, a chaotic question, or a little attitude.</p>
 <blockquote>“give me a villain look using only black liner and the glitter I’m still finding from last week.”</blockquote>
-<p>Choose a display name and enter your email on the next page. You’ll get a link to set your password.</p>
-<a href="https://kishin-ai.onrender.com/join">Create my account →</a>
-<small id="status" role="status">The signup page can take about a minute to wake up. If you see Render’s loading screen, keep the tab open.</small>
+<p>Continue to sign in on the next page. New here? Choose “Create an account” there to get started.</p>
+<a href="https://kishin-ai.onrender.com/">Continue to sign in →</a>
+<small id="status" role="status">The sign-in page can take about a minute to wake up. If you see Render’s loading screen, keep the tab open.</small>
 </main>
 <script>
 if(location.protocol==='https:'){
 const link=document.querySelector('a'),statusLine=document.getElementById('status');
 fetch(link.href,{mode:'no-cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'}).catch(()=>{
-statusLine.textContent='The early connection failed. You can still open signup directly. Allow about a minute for it to load.';
+statusLine.textContent='The early connection failed. You can still open sign-in directly. Allow about a minute for it to load.';
 });
 }
 </script></html>
